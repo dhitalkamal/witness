@@ -63,7 +63,7 @@ pub struct CdpPage {
 }
 
 impl CdpPage {
-    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+    pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.client.call(method, params, Some(&self.session)).await
     }
 
@@ -122,6 +122,25 @@ impl CdpPage {
             .await?;
         shape::text_or_null(&shape::call_value(&res)?)?
             .context("element text came back empty-handed")
+    }
+
+    /// accessibility nodes with this role and name. elements whose role takes no
+    /// name (listitem, paragraph) fall back to their visible text. shared by element
+    /// facts and replay targets so both find things the same way.
+    pub(super) async fn matching(&self, role: &str, name: &str) -> Result<Vec<Value>> {
+        let mut hits = Vec::new();
+        for node in self.ax_query(None, Some(role)).await? {
+            let ax_name = ax_str(&node, "name");
+            let matched = if ax_name.is_empty() {
+                self.node_text(&node).await? == name
+            } else {
+                ax_name == name
+            };
+            if matched {
+                hits.push(node);
+            }
+        }
+        Ok(hits)
     }
 
     /// wait until the dom has been quiet for a moment; false if it never went quiet
@@ -242,20 +261,7 @@ impl Page for CdpPage {
     }
 
     async fn element(&mut self, role: &str, name: &str) -> Result<Lookup> {
-        // match on the accessible name; elements whose role takes no name (listitem,
-        // paragraph) fall back to their visible text
-        let mut hits = Vec::new();
-        for node in self.ax_query(None, Some(role)).await? {
-            let ax_name = ax_str(&node, "name");
-            let matched = if ax_name.is_empty() {
-                self.node_text(&node).await? == name
-            } else {
-                ax_name == name
-            };
-            if matched {
-                hits.push(node);
-            }
-        }
+        let hits = self.matching(role, name).await?;
         Ok(match hits.len() {
             0 => Lookup::None,
             1 => Lookup::One(format!("{role} {name:?}")),

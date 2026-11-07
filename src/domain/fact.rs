@@ -59,6 +59,12 @@ pub fn parse_facts(src: &str) -> Result<Vec<Fact>> {
         .collect()
 }
 
+/// one fact from an already-parsed toml table, e.g. a route step's expect list
+pub fn fact_from_toml(v: toml::Value) -> Result<Fact> {
+    let raw: RawFact = v.try_into().context("not a fact")?;
+    to_fact(raw)
+}
+
 fn to_fact(raw: RawFact) -> Result<Fact> {
     let kinds = [
         raw.url.is_some(),

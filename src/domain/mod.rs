@@ -1,6 +1,7 @@
 //! pure domain: what a fact is, how verdicts combine. no io here.
 
 pub mod fact;
+pub mod route;
 pub mod suggest;
 pub mod verdict;
 

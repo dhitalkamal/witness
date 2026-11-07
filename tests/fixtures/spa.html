@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- a single-page app login: the click changes the url in place (pushState) and
+     renders the next view without loading a new document -->
+<html>
+<head><title>Spa</title></head>
+<body>
+<main id="app"><button type="button" id="go">Log in</button></main>
+<script>
+  document.getElementById("go").addEventListener("click", () => {
+    history.pushState({}, "", location.pathname + "?view=inventory");
+    document.getElementById("app").innerHTML = "<h1>Inventory</h1>";
+  });
+</script>
+</body>
+</html>

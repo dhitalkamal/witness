@@ -3,6 +3,7 @@
 //! launcher finds and starts a throwaway chrome, client speaks cdp over a
 //! websocket, page implements the check::Page port.
 
+pub mod act;
 pub mod attach;
 pub mod client;
 pub mod launcher;

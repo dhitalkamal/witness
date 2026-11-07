@@ -12,11 +12,12 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 use witness::cdp::{Browser, LaunchOptions};
-use witness::domain::suggest::{Snapshot, suggest, to_toml};
 use witness::domain::{exit_code, parse_facts};
 use witness::mcp::{self, tools::CheckTool};
 use witness::receipt::now_ms;
 use witness::run::{self, INDEPENDENT, Run};
+
+mod cmds;
 
 const TOOL_ERROR: u8 = 3;
 
@@ -59,6 +60,8 @@ enum Cmd {
         #[arg(long)]
         since: Option<PathBuf>,
     },
+    /// replay a route in a fresh chrome, checking its facts after every step
+    Run(RunArgs),
     /// run as an mcp server on stdio, offering the check tool to ai agents
     Mcp {
         /// where receipts go; tool calls cannot change this
@@ -68,6 +71,27 @@ enum Cmd {
         #[arg(short, long)]
         verbose: bool,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct RunArgs {
+    /// route toml file
+    pub(crate) route: PathBuf,
+    /// a plain input, NAME=VALUE (repeatable)
+    #[arg(long = "input", value_name = "NAME=VALUE")]
+    pub(crate) inputs: Vec<String>,
+    /// an input taken from an environment variable, NAME=VAR; the only way to pass secrets
+    #[arg(long = "input-env", value_name = "NAME=VAR")]
+    pub(crate) input_env: Vec<String>,
+    /// chrome binary (default: WITNESS_CHROME, then known locations)
+    #[arg(long)]
+    pub(crate) chrome: Option<PathBuf>,
+    /// where receipts go
+    #[arg(long, default_value = ".witness/receipts")]
+    pub(crate) receipts: PathBuf,
+    /// log devtools protocol traffic to stderr (not redacted: debug only)
+    #[arg(short, long)]
+    pub(crate) verbose: bool,
 }
 
 #[derive(Args)]
@@ -115,8 +139,11 @@ fn main() -> ExitCode {
     let outcome = rt.block_on(async {
         match cli.cmd {
             Cmd::Check(args) => cmd_check(args).await,
-            Cmd::Snapshot { cdp, tab, out } => cmd_snapshot(&cdp, tab.as_deref(), &out).await,
-            Cmd::Suggest { cdp, tab, since } => cmd_suggest(&cdp, tab.as_deref(), since).await,
+            Cmd::Run(args) => cmds::cmd_run(args).await,
+            Cmd::Snapshot { cdp, tab, out } => cmds::cmd_snapshot(&cdp, tab.as_deref(), &out).await,
+            Cmd::Suggest { cdp, tab, since } => {
+                cmds::cmd_suggest(&cdp, tab.as_deref(), since).await
+            }
             Cmd::Mcp { receipts, verbose } => mcp::serve(CheckTool { receipts, verbose })
                 .await
                 .map(|()| 0),
@@ -182,44 +209,4 @@ async fn cmd_check(a: CheckArgs) -> Result<u8> {
     }
     eprintln!("{} -> {}", checked.verdict, checked.receipt.display());
     Ok(exit_code(checked.verdict) as u8)
-}
-
-async fn cmd_snapshot(cdp: &str, tab: Option<&str>, out: &PathBuf) -> Result<u8> {
-    let snap = read_snapshot(cdp, tab).await?;
-    // create_new: refuse to replace an existing file, snapshots hold page text
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(out)
-        .with_context(|| format!("{} already exists or cannot be created", out.display()))?;
-    std::io::Write::write_all(&mut file, serde_json::to_string_pretty(&snap)?.as_bytes())?;
-    eprintln!("snapshot of {} -> {}", snap.url, out.display());
-    Ok(0)
-}
-
-async fn cmd_suggest(cdp: &str, tab: Option<&str>, since: Option<PathBuf>) -> Result<u8> {
-    let before: Option<Snapshot> = match since {
-        Some(p) => {
-            let text =
-                std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-            Some(serde_json::from_str(&text).context("--since is not a witness snapshot")?)
-        }
-        None => None,
-    };
-    let after = read_snapshot(cdp, tab).await?;
-    print!("{}", to_toml(&suggest(before.as_ref(), &after)));
-    Ok(0)
-}
-
-/// attach read-only, wait for the page to settle, read its accessibility tree
-async fn read_snapshot(cdp: &str, tab: Option<&str>) -> Result<Snapshot> {
-    let browser = Browser::attach(cdp, false).await?;
-    let snap = async {
-        let mut page = browser.inspect(tab).await?;
-        page.settle().await?;
-        page.snapshot().await
-    }
-    .await;
-    browser.close().await;
-    snap
 }

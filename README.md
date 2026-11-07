@@ -68,6 +68,45 @@ the task giver are independent evidence for checking an agent later.
 Known limit: text facts compare against rendered text, so a heading styled in
 uppercase by CSS reads "SAVED" while its suggested fact says "Saved".
 
+## Replay
+
+    witness run route.toml --input user=kamal --input-env password=SHOP_PW
+
+A route is a task as steps; each step does one thing and may list facts that
+must hold right after it:
+
+    name = "order backpack"
+    start = "https://shop.example/"
+    allow_hosts = ["shop.example"]       # witness acts nowhere else
+
+    [inputs]
+    user = {}
+    password = { secret = true }         # only via --input-env, shown as ***
+
+    [[step]]
+    do = "type"
+    target = { role = "textbox", name = "Password" }
+    text = "{password}"
+
+    [[step]]
+    do = "click"
+    target = { role = "button", name = "Add to cart", near = "Backpack" }
+    expect = [ { element = { role = "button", name = "Cart, 1 items" } } ]
+
+Actions: goto, click, type, select, press (Enter, Tab, Escape). Targets use
+role and accessible name, like facts; `near` picks, among same-named elements,
+the one closest to that text, and witness stops rather than guess when that is
+still not one element. The run stops at the first step that is not all yes and
+writes one receipt for the whole route, with every secret replaced by ***.
+
+Replay only ever acts in a throwaway Chrome it started itself, never in an
+attached one, and refuses any action while the page is on a host that is not in
+`allow_hosts`. No AI is involved: a route replays the same way every time.
+
+Exit codes as for check: 0 every step passed, 1 a step failed (a fact said no
+or its target is gone), 2 unknown (ambiguous target, unreadable page),
+3 witness could not or would not run.
+
 ## MCP
 
     witness mcp --receipts .witness/receipts

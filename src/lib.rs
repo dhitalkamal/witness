@@ -9,4 +9,5 @@ pub mod check;
 pub mod domain;
 pub mod mcp;
 pub mod receipt;
+pub mod replay;
 pub mod run;
