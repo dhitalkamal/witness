@@ -1,0 +1,7 @@
+# step: order overview shows exactly the backpack
+[[fact]]
+url = "/checkout-step-two\\.html$"
+[[fact]]
+text = "Sauce Labs Backpack"
+[[fact]]
+element = { role = "button", name = "Cart, 1 items" }

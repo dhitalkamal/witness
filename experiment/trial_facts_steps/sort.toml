@@ -1,0 +1,6 @@
+# task: products sorted by price, low to high
+[[fact]]
+url = "/inventory\\.html$"
+[[fact]]
+field = "Sort products"
+value = "Price (low to high)"
