@@ -56,6 +56,18 @@ witness never navigates, clicks, types, or closes anything, and only connects
 to 127.0.0.1, localhost or [::1]. `--tab` picks the tab by part of its url and
 is required when several tabs are open.
 
+    witness check facts.toml --cdp http://127.0.0.1:9222 --tab profile --fresh
+
+Reading the agent's tab shows what that tab believes, and many apps update the
+screen before the server has stored anything (optimistic updates): a failed
+save can still show the new value. `--fresh` (MCP: `fresh: true`) reopens the
+tab's url in witness's own throwaway Chrome, with the cookies the agent's
+browser would send to that url, so the page is rebuilt from what the server
+stored. Cookie values never reach receipts or `-v` logs. If the fresh load ends
+on another url (a login page, an expired session, a page reached by a form
+post) every fact is unknown, never no. Logins kept in localStorage instead of
+cookies do not carry over.
+
 Before checking, witness waits until the page has stopped changing (300 ms of
 quiet, at most 5 s). If it never settles, or the tab moves to another url
 during the check, a warning is printed; a url change makes the verdict unknown.

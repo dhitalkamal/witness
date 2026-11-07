@@ -6,6 +6,7 @@
 pub mod act;
 pub mod attach;
 pub mod client;
+mod cookies;
 pub mod dialogs;
 mod frames;
 pub mod launcher;

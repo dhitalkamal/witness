@@ -13,6 +13,7 @@ use clap::{Args, Parser, Subcommand};
 
 use witness::cdp::{Browser, LaunchOptions};
 use witness::domain::{exit_code, parse_facts};
+use witness::fresh::{FreshFrom, open_fresh};
 use witness::mcp::{self, tools::CheckTool};
 use witness::receipt::now_ms;
 use witness::run::{self, INDEPENDENT, Run};
@@ -117,6 +118,11 @@ struct CheckArgs {
     /// with --cdp: part of the url of the tab to check
     #[arg(long, requires = "cdp")]
     tab: Option<String>,
+    /// with --cdp: reopen the tab's url in witness's own chrome, with the cookies
+    /// the agent's browser would send, instead of reading the agent's tab. sees
+    /// what the server stored, not what the tab merely shows
+    #[arg(long, requires = "cdp")]
+    fresh: bool,
     /// chrome binary (default: WITNESS_CHROME, then known locations)
     #[arg(long)]
     chrome: Option<PathBuf>,
@@ -178,7 +184,7 @@ async fn cmd_check(a: CheckArgs) -> Result<u8> {
     let started = now_ms();
 
     // clap guarantees exactly one of --url and --cdp
-    let (browser, opened, mode) = match (&a.url, &a.cdp) {
+    let (browser, opened, mode, url_requested) = match (&a.url, &a.cdp) {
         (Some(url), _) => {
             let b = Browser::launch(LaunchOptions {
                 chrome: a.chrome,
@@ -187,18 +193,29 @@ async fn cmd_check(a: CheckArgs) -> Result<u8> {
             })
             .await?;
             let p = b.open(url, a.settle_ms).await;
-            (b, p, "launch")
+            (b, p, "launch", Some(url.clone()))
+        }
+        (None, Some(addr)) if a.fresh => {
+            let (b, p, tab_url) = open_fresh(FreshFrom {
+                cdp: addr,
+                tab: a.tab.as_deref(),
+                chrome: a.chrome,
+                verbose: a.verbose,
+                settle_ms: a.settle_ms,
+            })
+            .await?;
+            (b, p, "fresh", Some(tab_url))
         }
         (None, Some(addr)) => {
             let b = Browser::attach(addr, a.verbose).await?;
             let p = b.inspect(a.tab.as_deref()).await;
-            (b, p, "attach")
+            (b, p, "attach", None)
         }
         (None, None) => unreachable!("clap requires --url or --cdp"),
     };
     let run = Run {
         mode,
-        url_requested: a.url,
+        url_requested,
         facts: &facts,
         // a facts file given on the command line comes from the person running witness
         facts_source: INDEPENDENT,

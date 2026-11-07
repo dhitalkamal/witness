@@ -31,8 +31,8 @@ pub struct Checked {
     /// Some(false): the page kept changing; None: settling could not be measured
     pub page_settled: Option<bool>,
     pub page_changed: bool,
-    /// a popup froze the tab; every fact is then unknown
-    pub popup: Option<String>,
+    /// a popup froze the tab, or a fresh load landed elsewhere; every fact is unknown
+    pub blocked: Option<String>,
 }
 
 /// what one look at the page found, before the receipt is written
@@ -44,10 +44,10 @@ struct Looked {
     url_before: Option<String>,
     url_final: Option<String>,
     dom_sha256: Option<String>,
-    popup: Option<String>,
+    blocked: Option<String>,
 }
 
-/// every fact unknown, because a popup kept witness from reading the page
+/// every fact unknown: a popup froze the tab, or a fresh load landed elsewhere
 fn blocked(facts: &[Fact], why: &Blocked) -> Looked {
     let results = facts
         .iter()
@@ -66,7 +66,7 @@ fn blocked(facts: &[Fact], why: &Blocked) -> Looked {
         url_before: None,
         url_final: None,
         dom_sha256: None,
-        popup: Some(why.0.clone()),
+        blocked: Some(why.0.clone()),
     }
 }
 
@@ -86,7 +86,7 @@ async fn look(page: &mut CdpPage, facts: &[Fact]) -> Looked {
         url_before,
         url_final: page.url().await.ok(),
         dom_sha256: page.dom_sha256().await.ok(),
-        popup: None,
+        blocked: None,
     }
 }
 
@@ -112,7 +112,7 @@ pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> 
         },
     };
     browser.close().await;
-    let (verdict, page_changed) = match l.popup {
+    let (verdict, page_changed) = match l.blocked {
         // no urls were read; the popup already explains the unknown
         Some(_) => (Verdict::Unknown, false),
         None => guard_navigation(l.verdict, l.url_before.as_deref(), l.url_final.as_deref()),
@@ -128,7 +128,7 @@ pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> 
         page_settled: l.page_settled,
         settle_error: l.settle_error,
         page_changed,
-        popup: l.popup.clone(),
+        blocked: l.blocked.clone(),
         started_unix_ms: run.started_unix_ms,
         finished_unix_ms: now_ms(),
         verdict,
@@ -141,14 +141,14 @@ pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> 
         receipt: path,
         page_settled: l.page_settled,
         page_changed,
-        popup: l.popup,
+        blocked: l.blocked,
     })
 }
 
 /// problems with the check itself that a reader must see next to the verdict
 pub fn warnings(c: &Checked) -> Vec<String> {
     let mut w = Vec::new();
-    if let Some(p) = &c.popup {
+    if let Some(p) = &c.blocked {
         // settling and urls were never measured; one clear reason beats three vague ones
         w.push(p.clone());
         return w;
