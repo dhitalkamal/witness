@@ -64,7 +64,9 @@ Tests:
 launchd/com.witness.live-experiment.plist runs run_live.py at 09:00 every day.
 Install:
 
-    cp launchd/com.witness.live-experiment.plist ~/Library/LaunchAgents/
+    # fill in this checkout's path, then install
+    sed "s|__REPO__|$(cd .. && pwd)|g" launchd/com.witness.live-experiment.plist \
+      > ~/Library/LaunchAgents/com.witness.live-experiment.plist
     launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.witness.live-experiment.plist
 
 Remove (any time, and once the 14 days are over):
