@@ -12,6 +12,7 @@ use tokio::sync::broadcast;
 
 use super::CdpPage;
 use super::client::{self, Event};
+use super::frames::{Frame, Node};
 use super::shape;
 use super::target::Miss;
 use crate::domain::route::{Action, Step};
@@ -56,7 +57,7 @@ impl CdpPage {
             None => None,
         };
         if slow_ms > 0 {
-            self.spotlight(node, slow_ms).await;
+            self.spotlight(node.as_ref(), slow_ms).await;
         }
         match (&step.action, node) {
             (Action::Goto { url }, _) => return self.goto(url, &mut events).await,
@@ -69,20 +70,22 @@ impl CdpPage {
         self.after_action(&mut events).await
     }
 
-    async fn click(&self, node: i64) -> Result<()> {
-        self.call(
-            "DOM.scrollIntoViewIfNeeded",
-            json!({ "backendNodeId": node }),
-        )
-        .await?;
-        let (mut x, mut y) = self.centre(node).await?;
+    async fn click(&mut self, node: Node) -> Result<()> {
+        self.client
+            .call(
+                "DOM.scrollIntoViewIfNeeded",
+                json!({ "backendNodeId": node.id }),
+                Some(&node.frame.session),
+            )
+            .await?;
+        let (mut x, mut y) = self.centre(&node).await?;
         // a lost click (an ad or banner on top) must stop the step, not pass silently.
         // sticky headers and footers often cover an element scrolled just into view,
         // so first do what a person would: bring it to the middle and look again.
-        if self.covering(node, x, y).await?.is_some() {
-            self.on_node(node, SCROLL_TO_CENTRE, vec![]).await?;
-            (x, y) = self.centre(node).await?;
-            if let Some(covering) = self.covering(node, x, y).await? {
+        if self.covering(&node, x, y).await?.is_some() {
+            self.on(&node, SCROLL_TO_CENTRE, vec![]).await?;
+            (x, y) = self.centre(&node).await?;
+            if let Some(covering) = self.covering(&node, x, y).await? {
                 return Err(Miss::Covered(covering).into());
             }
         }
@@ -96,11 +99,19 @@ impl CdpPage {
         Ok(())
     }
 
-    /// centre of the element's first box, in viewport coordinates
-    async fn centre(&self, node: i64) -> Result<(f64, f64)> {
+    /// centre of the element's first box, in the page's viewport coordinates.
+    /// a frame from another site reports boxes in its own coordinates, so its
+    /// current place on the page is added (looked up now: scrolling moves it)
+    async fn centre(&mut self, node: &Node) -> Result<(f64, f64)> {
         let quads = self
-            .call("DOM.getContentQuads", json!({ "backendNodeId": node }))
+            .client
+            .call(
+                "DOM.getContentQuads",
+                json!({ "backendNodeId": node.id }),
+                Some(&node.frame.session),
+            )
             .await?;
+        let (dx, dy) = self.frame_now(&node.frame).await?.viewport;
         let q: Vec<f64> = quads["quads"][0]
             .as_array()
             .context("target has no visible box to click")?
@@ -111,31 +122,50 @@ impl CdpPage {
             bail!("target has no visible box to click");
         }
         Ok((
-            (q[0] + q[2] + q[4] + q[6]) / 4.0,
-            (q[1] + q[3] + q[5] + q[7]) / 4.0,
+            (q[0] + q[2] + q[4] + q[6]) / 4.0 + dx,
+            (q[1] + q[3] + q[5] + q[7]) / 4.0 + dy,
         ))
     }
 
-    /// what sits on top of the element at (x, y), if anything
-    async fn covering(&self, node: i64, x: f64, y: f64) -> Result<Option<String>> {
+    /// a frame as it sits on the page right now (scrolling moves frames)
+    async fn frame_now(&mut self, frame: &Frame) -> Result<Frame> {
+        if frame.main {
+            return Ok(frame.clone());
+        }
+        self.frames()
+            .await?
+            .into_iter()
+            .find(|f| f.session == frame.session && f.frame_id == frame.frame_id)
+            .context("the target's frame is gone")
+    }
+
+    /// what sits on top of the element at page point (x, y), if anything;
+    /// tested inside the element's own frame, in that frame's coordinates
+    async fn covering(&mut self, node: &Node, x: f64, y: f64) -> Result<Option<String>> {
+        let (dx, dy) = self.frame_now(&node.frame).await?.origin;
         let hit = self
-            .on_node(node, HIT_TEST, vec![json!(x), json!(y)])
+            .on(node, HIT_TEST, vec![json!(x - dx), json!(y - dy)])
             .await?;
         shape::text_or_null(&hit)
     }
 
-    async fn type_text(&self, node: i64, text: &str) -> Result<()> {
-        self.call("DOM.focus", json!({ "backendNodeId": node }))
+    async fn type_text(&self, node: Node, text: &str) -> Result<()> {
+        self.client
+            .call(
+                "DOM.focus",
+                json!({ "backendNodeId": node.id }),
+                Some(&node.frame.session),
+            )
             .await?;
         // replace what is there, like select-all then typing
-        self.on_node(node, SELECT_ALL, vec![]).await?;
+        self.on(&node, SELECT_ALL, vec![]).await?;
         self.call("Input.insertText", json!({ "text": text }))
             .await?;
         Ok(())
     }
 
-    async fn select_option(&self, node: i64, option: &str) -> Result<()> {
-        if !shape::boolean(&self.on_node(node, SELECT, vec![json!(option)]).await?)? {
+    async fn select_option(&self, node: Node, option: &str) -> Result<()> {
+        if !shape::boolean(&self.on(&node, SELECT, vec![json!(option)]).await?)? {
             return Err(Miss::None(format!("option {option:?}")).into());
         }
         Ok(())
@@ -220,6 +250,8 @@ impl CdpPage {
 
     /// new isolated world in the tab's current main frame
     pub async fn refresh_world(&mut self) -> Result<()> {
+        // child frames may have reloaded too; their worlds are made again on use
+        self.worlds.clear();
         let tree = self.call("Page.getFrameTree", json!({})).await?;
         let frame = tree["frameTree"]["frame"]["id"]
             .as_str()

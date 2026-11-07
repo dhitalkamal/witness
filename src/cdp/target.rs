@@ -1,10 +1,10 @@
 //! finding the one element a replay step names, and explaining when there isn't one.
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde_json::json;
 
 use super::CdpPage;
-use super::shape;
+use super::frames::Node;
 use crate::check::Page;
 use crate::domain::route::Target;
 
@@ -63,16 +63,14 @@ const SHOWN: usize = 8;
 
 impl CdpPage {
     /// the single element a target names, or Miss
-    pub async fn resolve(&mut self, t: &Target) -> Result<i64> {
+    pub(super) async fn resolve(&mut self, t: &Target) -> Result<Node> {
         let what = t.label();
-        let mut ids = Vec::new();
-        for node in self.matching(&t.role, t.name.as_deref()).await? {
-            ids.push(
-                node["backendDOMNodeId"]
-                    .as_i64()
-                    .context("target has no dom node")?,
-            );
-        }
+        let ids: Vec<Node> = self
+            .matching(&t.role, t.name.as_deref())
+            .await?
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
         if ids.is_empty() {
             return Err(Miss::None(self.explain_missing(t).await).into());
         }
@@ -81,7 +79,7 @@ impl CdpPage {
         };
         let mut scores = Vec::new();
         for id in &ids {
-            let d = self.on_node(*id, NEAR_SCORE, vec![json!(near)]).await?;
+            let d = self.on(id, NEAR_SCORE, vec![json!(near)]).await?;
             let pair = d
                 .as_array()
                 .and_then(|a| Some((a.first()?.as_i64()?, a.get(1)?.as_i64()?)))
@@ -95,7 +93,7 @@ impl CdpPage {
                 ids.iter()
                     .zip(&scores)
                     .filter(|(_, s)| **s == b)
-                    .map(|(i, _)| *i)
+                    .map(|(i, _)| i.clone())
                     .collect(),
                 what,
             ),
@@ -147,38 +145,12 @@ impl CdpPage {
         }
         format!("no {} on {url}; {}s here: {have}", t.label(), t.role)
     }
-
-    /// call a function on the element in our isolated world
-    pub(super) async fn on_node(
-        &self,
-        backend: i64,
-        function: &str,
-        args: Vec<Value>,
-    ) -> Result<Value> {
-        let obj = self
-            .call(
-                "DOM.resolveNode",
-                json!({ "backendNodeId": backend, "executionContextId": self.world }),
-            )
-            .await?;
-        let object_id = obj["object"]["objectId"]
-            .as_str()
-            .context("could not resolve the target")?;
-        let args: Vec<Value> = args.into_iter().map(|v| json!({ "value": v })).collect();
-        let res = self
-            .call(
-                "Runtime.callFunctionOn",
-                json!({ "functionDeclaration": function, "objectId": object_id, "arguments": args, "returnByValue": true }),
-            )
-            .await?;
-        shape::call_value(&res)
-    }
 }
 
-fn pick(ids: Vec<i64>, what: String) -> Result<i64> {
-    match ids.as_slice() {
-        [one] => Ok(*one),
-        [] => Err(Miss::None(format!("no {what} on the page")).into()),
-        many => Err(Miss::Many(many.len(), what).into()),
+fn pick(mut ids: Vec<Node>, what: String) -> Result<Node> {
+    match ids.len() {
+        1 => Ok(ids.remove(0)),
+        0 => Err(Miss::None(format!("no {what} on the page")).into()),
+        n => Err(Miss::Many(n, what).into()),
     }
 }

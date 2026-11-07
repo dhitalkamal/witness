@@ -7,11 +7,13 @@ pub mod act;
 pub mod attach;
 pub mod client;
 pub mod dialogs;
+mod frames;
 pub mod launcher;
 pub mod page;
 pub mod popup;
 pub mod shape;
 mod show;
+mod snapshot;
 pub mod target;
 
 use std::path::PathBuf;
@@ -79,6 +81,9 @@ impl Browser {
             // the same desktop size visible or not: layout (and what covers what)
             // depends on it, so a route must see one page in both modes
             .arg("--window-size=1280,900")
+            // isolate sites like desktop chrome does, so frames from another site
+            // run in their own process here too and replay meets what users meet
+            .arg("--site-per-process")
             .args((!opts.show).then_some("--headless=new"))
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
@@ -216,11 +221,14 @@ impl Browser {
         let world = world["executionContextId"]
             .as_i64()
             .context("no isolated world")?;
+        let children = frames::Children::start(&self.client, &session).await?;
         Ok(CdpPage {
             client: self.client.clone(),
             session,
             world,
             popup,
+            children,
+            worlds: Default::default(),
         })
     }
 
