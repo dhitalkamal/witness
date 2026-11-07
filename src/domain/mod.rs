@@ -1,0 +1,7 @@
+//! pure domain: what a fact is, how verdicts combine. no io here.
+
+pub mod fact;
+pub mod verdict;
+
+pub use fact::{Check, Fact, parse_facts};
+pub use verdict::{Verdict, exit_code, overall, snippet};

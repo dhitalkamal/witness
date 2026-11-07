@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- demo profile app for integration tests. opening it with ?name=X runs the
+     "agent action" on load: save X into record #1. ?bug= plants a silent failure:
+     silent-save   toast says Saved, nothing stored
+     wrong-record  record #2 updated instead of #1
+     stale-toast   save throws, an earlier Saved toast is still showing -->
+<html>
+<head><title>Profiles</title></head>
+<body>
+<main>
+  <h1>Profiles</h1>
+  <label for="name">Name</label>
+  <input id="name">
+  <button id="save" type="button">Save</button>
+  <div id="toast" role="status"></div>
+  <ul id="list" aria-label="Saved profiles"></ul>
+</main>
+<script>
+  const params = new URLSearchParams(location.search);
+  const bug = params.get("bug") || "none";
+  const records = [{ id: 1, name: "Alice" }, { id: 2, name: "Bob" }];
+  const toast = (msg) => { document.getElementById("toast").textContent = msg; };
+
+  function render() {
+    const list = document.getElementById("list");
+    list.innerHTML = "";
+    for (const r of records) {
+      const li = document.createElement("li");
+      li.textContent = "#" + r.id + " " + r.name;
+      list.append(li);
+    }
+  }
+
+  function save(name) {
+    if (bug === "stale-toast") {
+      toast("Saved"); // left over from an earlier, successful save
+      throw new Error("storage quota exceeded");
+    }
+    if (bug === "wrong-record") records[1].name = name;
+    else if (bug !== "silent-save") records[0].name = name;
+    toast("Saved");
+  }
+
+  const name = params.get("name");
+  if (name) {
+    document.getElementById("name").value = name;
+    try { save(name); } catch (e) { /* swallowed, like many real apps */ }
+  }
+  render();
+</script>
+</body>
+</html>

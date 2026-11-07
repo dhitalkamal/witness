@@ -1,0 +1,187 @@
+//! the real check::Page: one tab, read through cdp.
+//!
+//! text lookups run in an isolated javascript world, so page scripts cannot
+//! patch the functions we call. roles, names and field values come from
+//! chrome's accessibility tree in the browser process, out of the page's reach.
+
+use std::sync::Arc;
+
+use anyhow::{Context, Result, bail};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+use super::client::Client;
+use crate::check::{Lookup, Page};
+
+const FIELD_ROLES: &[&str] = &["textbox", "searchbox", "combobox", "spinbutton"];
+
+// deepest element whose rendered text contains the needle. innerText skips
+// display:none and visibility:hidden content, so hidden text does not count.
+const FIND_TEXT: &str = r#"function (needle) {
+  const root = document.body || document.documentElement;
+  if (!root || !root.innerText.includes(needle)) return null;
+  let el = root;
+  for (;;) {
+    let next = null;
+    for (const child of el.children) {
+      if (child.innerText && child.innerText.includes(needle)) { next = child; break; }
+    }
+    if (!next) break;
+    el = next;
+  }
+  return el.innerText.slice(0, 400);
+}"#;
+
+const INNER_TEXT: &str =
+    "function () { return (this.innerText || this.textContent || '').trim(); }";
+
+pub struct CdpPage {
+    pub(super) client: Arc<Client>,
+    pub(super) session: String,
+    pub(super) world: i64,
+}
+
+impl CdpPage {
+    async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.client.call(method, params, Some(&self.session)).await
+    }
+
+    /// run a function in our isolated world; arguments travel as data, never as source
+    async fn in_world(&self, function: &str, args: Vec<Value>) -> Result<Value> {
+        let args: Vec<Value> = args.into_iter().map(|v| json!({ "value": v })).collect();
+        let res = self
+            .call(
+                "Runtime.callFunctionOn",
+                json!({ "functionDeclaration": function, "executionContextId": self.world,
+                        "arguments": args, "returnByValue": true }),
+            )
+            .await?;
+        if let Some(ex) = res.get("exceptionDetails") {
+            bail!(
+                "page script failed: {}",
+                ex.get("text").and_then(Value::as_str).unwrap_or("unknown")
+            );
+        }
+        Ok(res["result"].get("value").cloned().unwrap_or(Value::Null))
+    }
+
+    async fn root_node(&self) -> Result<i64> {
+        let doc = self.call("DOM.getDocument", json!({ "depth": 0 })).await?;
+        doc["root"]["nodeId"]
+            .as_i64()
+            .context("DOM.getDocument returned no root")
+    }
+
+    /// non-ignored accessibility nodes, optionally filtered by name and role
+    async fn ax_query(&self, name: Option<&str>, role: Option<&str>) -> Result<Vec<Value>> {
+        let mut params = json!({ "nodeId": self.root_node().await? });
+        if let Some(n) = name {
+            params["accessibleName"] = json!(n);
+        }
+        if let Some(r) = role {
+            params["role"] = json!(r);
+        }
+        let res = self.call("Accessibility.queryAXTree", params).await?;
+        let nodes = res["nodes"].as_array().cloned().unwrap_or_default();
+        Ok(nodes
+            .into_iter()
+            .filter(|n| !n["ignored"].as_bool().unwrap_or(false))
+            .collect())
+    }
+
+    /// visible text of the dom node behind an accessibility node, read in our world
+    async fn node_text(&self, ax: &Value) -> Result<String> {
+        let backend = ax["backendDOMNodeId"]
+            .as_i64()
+            .context("ax node has no dom node")?;
+        let obj = self
+            .call(
+                "DOM.resolveNode",
+                json!({ "backendNodeId": backend, "executionContextId": self.world }),
+            )
+            .await?;
+        let object_id = obj["object"]["objectId"]
+            .as_str()
+            .context("could not resolve dom node")?;
+        let res = self
+            .call(
+                "Runtime.callFunctionOn",
+                json!({ "functionDeclaration": INNER_TEXT, "objectId": object_id, "returnByValue": true }),
+            )
+            .await?;
+        Ok(res["result"]["value"].as_str().unwrap_or("").to_string())
+    }
+
+    /// sha256 of the current dom, so a receipt can name the exact page it saw
+    pub async fn dom_sha256(&mut self) -> Result<String> {
+        let html = self
+            .call(
+                "DOM.getOuterHTML",
+                json!({ "nodeId": self.root_node().await? }),
+            )
+            .await?;
+        let digest = Sha256::digest(html["outerHTML"].as_str().unwrap_or("").as_bytes());
+        Ok(digest.iter().map(|b| format!("{b:02x}")).collect())
+    }
+}
+
+fn ax_str(node: &Value, key: &str) -> String {
+    node[key]["value"].as_str().unwrap_or("").to_string()
+}
+
+impl Page for CdpPage {
+    async fn url(&mut self) -> Result<String> {
+        let h = self.call("Page.getNavigationHistory", json!({})).await?;
+        let i = h["currentIndex"]
+            .as_u64()
+            .context("no navigation history")? as usize;
+        h["entries"][i]["url"]
+            .as_str()
+            .map(String::from)
+            .context("history entry has no url")
+    }
+
+    async fn find_text(&mut self, text: &str) -> Result<Option<String>> {
+        Ok(self
+            .in_world(FIND_TEXT, vec![json!(text)])
+            .await?
+            .as_str()
+            .map(String::from))
+    }
+
+    async fn field_value(&mut self, name: &str) -> Result<Lookup> {
+        let fields: Vec<_> = self
+            .ax_query(Some(name), None)
+            .await?
+            .into_iter()
+            .filter(|n| FIELD_ROLES.contains(&ax_str(n, "role").as_str()))
+            .collect();
+        Ok(match fields.as_slice() {
+            [] => Lookup::None,
+            [one] => Lookup::One(ax_str(one, "value")),
+            many => Lookup::Many(many.len()),
+        })
+    }
+
+    async fn element(&mut self, role: &str, name: &str) -> Result<Lookup> {
+        // match on the accessible name; elements whose role takes no name (listitem,
+        // paragraph) fall back to their visible text
+        let mut hits = Vec::new();
+        for node in self.ax_query(None, Some(role)).await? {
+            let ax_name = ax_str(&node, "name");
+            let matched = if ax_name.is_empty() {
+                self.node_text(&node).await? == name
+            } else {
+                ax_name == name
+            };
+            if matched {
+                hits.push(node);
+            }
+        }
+        Ok(match hits.len() {
+            0 => Lookup::None,
+            1 => Lookup::One(format!("{role} {name:?}")),
+            n => Lookup::Many(n),
+        })
+    }
+}
