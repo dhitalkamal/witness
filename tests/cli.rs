@@ -228,3 +228,84 @@ fn remote_cdp_address_exits_3() {
     assert_eq!(out.status.code(), Some(3));
     assert!(String::from_utf8_lossy(&out.stderr).contains("loopback"));
 }
+
+#[tokio::test]
+async fn snapshot_needs_o_and_never_overwrites() {
+    use witness::cdp::{Browser, LaunchOptions};
+    let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
+    agent.open(&demo("?name=Kamal"), 300).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cdp = agent.endpoint().to_string();
+    let no_o = witness(
+        dir.path(),
+        &["snapshot", "--cdp", &cdp, "--tab", "demo.html"],
+    );
+    assert_eq!(no_o.status.code(), Some(3));
+    let snap = dir.path().join("before.json");
+    let s = snap.to_str().unwrap();
+    let first = witness(
+        dir.path(),
+        &["snapshot", "--cdp", &cdp, "--tab", "demo.html", "-o", s],
+    );
+    assert_eq!(
+        first.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let body = std::fs::read_to_string(&snap).unwrap();
+    assert!(body.contains("\"items\""));
+    std::fs::write(&snap, "keep me").unwrap();
+    let second = witness(
+        dir.path(),
+        &["snapshot", "--cdp", &cdp, "--tab", "demo.html", "-o", s],
+    );
+    assert_eq!(second.status.code(), Some(3));
+    assert_eq!(std::fs::read_to_string(&snap).unwrap(), "keep me");
+    agent.close().await;
+}
+
+#[tokio::test]
+async fn suggested_facts_hold_on_the_page_they_came_from() {
+    use witness::cdp::{Browser, LaunchOptions};
+    let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
+    agent
+        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let cdp = agent.endpoint().to_string();
+    let out = witness(
+        dir.path(),
+        &["suggest", "--cdp", &cdp, "--tab", "demo.html"],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let toml = String::from_utf8(out.stdout).unwrap();
+    let facts = witness::domain::parse_facts(&toml).expect("suggest prints a valid facts file");
+    assert!(facts.len() >= 3, "{toml}");
+    assert!(toml.contains("#2 Kamal"), "{toml}");
+    let file = facts_file(dir.path(), &toml);
+    let check = witness(
+        dir.path(),
+        &[
+            "check",
+            file.to_str().unwrap(),
+            "--cdp",
+            &cdp,
+            "--tab",
+            "demo.html",
+        ],
+    );
+    assert_eq!(
+        check.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&check.stderr)
+    );
+    agent.close().await;
+}

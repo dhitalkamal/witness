@@ -4,6 +4,7 @@
 //! patch the functions we call. roles, names and field values come from
 //! chrome's accessibility tree in the browser process, out of the page's reach.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
@@ -12,8 +13,7 @@ use sha2::{Digest, Sha256};
 
 use super::client::Client;
 use crate::check::{Lookup, Page};
-
-const FIELD_ROLES: &[&str] = &["textbox", "searchbox", "combobox", "spinbutton"];
+use crate::domain::suggest::{AxItem, FIELD_ROLES, Snapshot};
 
 // deepest element whose rendered text contains the needle. innerText skips
 // display:none and visibility:hidden content, so hidden text does not count.
@@ -143,6 +143,61 @@ impl CdpPage {
             )
             .await?;
         Ok(res["result"]["value"].as_bool().unwrap_or(false))
+    }
+
+    /// what the page shows to assistive tech, flattened, for suggesting facts
+    pub async fn snapshot(&mut self) -> Result<Snapshot> {
+        let tree = self.call("Accessibility.getFullAXTree", json!({})).await?;
+        let nodes = tree["nodes"].as_array().cloned().unwrap_or_default();
+        // parent links, to tell what sits inside the main landmark
+        let parent: HashMap<String, (String, String)> = nodes
+            .iter()
+            .filter_map(|n| {
+                let id = n["nodeId"].as_str()?.to_string();
+                let up = n["parentId"].as_str().unwrap_or("").to_string();
+                Some((id, (up, ax_str(n, "role"))))
+            })
+            .collect();
+        // is there an ancestor (not the node itself) whose role passes the test
+        let has_ancestor = |start: &str, want: &dyn Fn(&str) -> bool| {
+            let mut id = parent
+                .get(start)
+                .map(|(up, _)| up.clone())
+                .unwrap_or_default();
+            // bounded walk: a malformed tree must not loop forever
+            for _ in 0..200 {
+                let Some((up, role)) = parent.get(&id) else {
+                    return false;
+                };
+                if want(role) {
+                    return true;
+                }
+                id = up.clone();
+            }
+            false
+        };
+        let in_main = |id: &str| has_ancestor(id, &|r| r == "main");
+        let in_control =
+            |id: &str| has_ancestor(id, &|r| r == "button" || FIELD_ROLES.contains(&r));
+        let items = nodes
+            .iter()
+            .filter(|n| !n["ignored"].as_bool().unwrap_or(false))
+            // inline text boxes repeat their StaticText parent word for word
+            .filter(|n| {
+                ax_str(n, "role") != "InlineTextBox" && !ax_str(n, "name").trim().is_empty()
+            })
+            .map(|n| AxItem {
+                role: ax_str(n, "role"),
+                name: ax_str(n, "name").trim().to_string(),
+                value: ax_str(n, "value"),
+                in_main: in_main(n["nodeId"].as_str().unwrap_or("")),
+                in_control: in_control(n["nodeId"].as_str().unwrap_or("")),
+            })
+            .collect();
+        Ok(Snapshot {
+            url: self.url().await?,
+            items,
+        })
     }
 
     /// sha256 of the current dom, so a receipt can name the exact page it saw

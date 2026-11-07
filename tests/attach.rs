@@ -117,3 +117,39 @@ async fn attached_check_waits_for_late_rendering_content() {
     viewer.close().await;
     agent.close().await;
 }
+
+#[tokio::test]
+async fn snapshot_reads_roles_names_values_and_main_region() {
+    let agent = agent_browser().await;
+    let viewer = Browser::attach(agent.endpoint(), false).await.unwrap();
+    let mut page = viewer.inspect(Some("demo.html")).await.unwrap();
+    let snap = page.snapshot().await.unwrap();
+    viewer.close().await;
+    agent.close().await;
+    assert!(snap.url.contains("demo.html"));
+    let name = snap
+        .items
+        .iter()
+        .find(|i| i.role == "textbox" && i.name == "Name")
+        .expect("Name field");
+    assert_eq!(name.value, "Kamal");
+    let row = snap
+        .items
+        .iter()
+        .find(|i| i.role == "StaticText" && i.name == "#2 Kamal")
+        .expect("list text");
+    assert!(row.in_main, "list sits inside <main>");
+    assert!(!row.in_control, "list text is plain page text");
+    // the typed value shows up as text inside the textbox; it must be marked
+    let typed: Vec<_> = snap
+        .items
+        .iter()
+        .filter(|i| i.role == "StaticText" && i.name == "Kamal")
+        .collect();
+    assert!(typed.iter().all(|i| i.in_control), "{typed:?}");
+    let save = snap
+        .items
+        .iter()
+        .find(|i| i.role == "StaticText" && i.name == "Save");
+    assert!(save.is_none_or(|i| i.in_control), "{save:?}");
+}

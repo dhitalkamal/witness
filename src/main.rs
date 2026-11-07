@@ -12,6 +12,7 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use witness::cdp::{Browser, LaunchOptions};
+use witness::domain::suggest::{Snapshot, suggest, to_toml};
 use witness::domain::{Verdict, exit_code, parse_facts};
 use witness::mcp::{self, tools::CheckTool};
 use witness::receipt::now_ms;
@@ -59,6 +60,30 @@ enum Cmd {
         #[arg(short, long)]
         verbose: bool,
     },
+    /// save what a tab shows to assistive tech, to compare against later with suggest --since
+    Snapshot {
+        /// chrome to read from (http://127.0.0.1:PORT; loopback only)
+        #[arg(long)]
+        cdp: String,
+        /// part of the url of the tab to read
+        #[arg(long)]
+        tab: Option<String>,
+        /// where to write the snapshot; required and never overwritten (it holds page text)
+        #[arg(short, long)]
+        out: PathBuf,
+    },
+    /// print proposed facts for a tab as a facts file
+    Suggest {
+        /// chrome to read from (http://127.0.0.1:PORT; loopback only)
+        #[arg(long)]
+        cdp: String,
+        /// part of the url of the tab to read
+        #[arg(long)]
+        tab: Option<String>,
+        /// snapshot taken before the step; what changed since is suggested first
+        #[arg(long)]
+        since: Option<PathBuf>,
+    },
     /// run as an mcp server on stdio, offering the check tool to ai agents
     Mcp {
         /// where receipts go; tool calls cannot change this
@@ -95,6 +120,33 @@ fn main() -> ExitCode {
 
 async fn run(cli: Cli) -> Result<Verdict> {
     let (facts, url, cdp, tab, chrome, settle_ms, receipts, verbose) = match cli.cmd {
+        Cmd::Snapshot { cdp, tab, out } => {
+            let snap = read_snapshot(&cdp, tab.as_deref()).await?;
+            // create_new: refuse to replace an existing file, snapshots hold page text
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&out)
+                .with_context(|| {
+                    format!("{} already exists or cannot be created", out.display())
+                })?;
+            std::io::Write::write_all(&mut file, serde_json::to_string_pretty(&snap)?.as_bytes())?;
+            eprintln!("snapshot of {} -> {}", snap.url, out.display());
+            return Ok(Verdict::Yes);
+        }
+        Cmd::Suggest { cdp, tab, since } => {
+            let before: Option<Snapshot> = match since {
+                Some(p) => {
+                    let text = std::fs::read_to_string(&p)
+                        .with_context(|| format!("reading {}", p.display()))?;
+                    Some(serde_json::from_str(&text).context("--since is not a witness snapshot")?)
+                }
+                None => None,
+            };
+            let after = read_snapshot(&cdp, tab.as_deref()).await?;
+            print!("{}", to_toml(&suggest(before.as_ref(), &after)));
+            return Ok(Verdict::Yes);
+        }
         Cmd::Mcp { receipts, verbose } => {
             mcp::serve(CheckTool { receipts, verbose }).await?;
             // stdin closed: a clean shutdown, exit 0
@@ -161,4 +213,17 @@ async fn run(cli: Cli) -> Result<Verdict> {
         checked.receipt.display()
     );
     Ok(checked.verdict)
+}
+
+/// attach read-only, wait for the page to settle, read its accessibility tree
+async fn read_snapshot(cdp: &str, tab: Option<&str>) -> Result<Snapshot> {
+    let browser = Browser::attach(cdp, false).await?;
+    let snap = async {
+        let mut page = browser.inspect(tab).await?;
+        page.settle().await?;
+        page.snapshot().await
+    }
+    .await;
+    browser.close().await;
+    snap
 }
