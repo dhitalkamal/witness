@@ -126,3 +126,105 @@ fn unreachable_url_exits_3() {
     );
     assert_eq!(out.status.code(), Some(3));
 }
+
+#[tokio::test]
+async fn cdp_flag_checks_an_existing_tab_and_records_attach_mode() {
+    use witness::cdp::{Browser, LaunchOptions};
+    let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
+    agent
+        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .await
+        .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let facts = facts_file(dir.path(), FACTS);
+    let out = witness(
+        dir.path(),
+        &[
+            "check",
+            facts.to_str().unwrap(),
+            "--cdp",
+            agent.endpoint(),
+            "--tab",
+            "demo.html",
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let r = receipts(dir.path());
+    assert_eq!(r[0]["mode"], "attach");
+    assert!(r[0]["url_requested"].is_null());
+    assert!(
+        r[0]["url_final"]
+            .as_str()
+            .unwrap()
+            .contains("bug=wrong-record")
+    );
+    // the agent's browser survived the check
+    assert!(
+        agent
+            .tabs()
+            .await
+            .unwrap()
+            .iter()
+            .any(|t| t.url.contains("demo.html"))
+    );
+    agent.close().await;
+}
+
+#[test]
+fn launch_mode_is_recorded_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let facts = facts_file(dir.path(), FACTS);
+    witness(
+        dir.path(),
+        &[
+            "check",
+            facts.to_str().unwrap(),
+            "--url",
+            &demo("?name=Kamal"),
+        ],
+    );
+    assert_eq!(receipts(dir.path())[0]["mode"], "launch");
+}
+
+#[test]
+fn url_and_cdp_are_mutually_exclusive_and_one_is_required() {
+    let dir = tempfile::tempdir().unwrap();
+    let facts = facts_file(dir.path(), FACTS);
+    let f = facts.to_str().unwrap();
+    let both = witness(
+        dir.path(),
+        &[
+            "check",
+            f,
+            "--url",
+            "about:blank",
+            "--cdp",
+            "http://127.0.0.1:9",
+        ],
+    );
+    assert_eq!(both.status.code(), Some(3));
+    let neither = witness(dir.path(), &["check", f]);
+    assert_eq!(neither.status.code(), Some(3));
+}
+
+#[test]
+fn remote_cdp_address_exits_3() {
+    let dir = tempfile::tempdir().unwrap();
+    let facts = facts_file(dir.path(), FACTS);
+    let out = witness(
+        dir.path(),
+        &[
+            "check",
+            facts.to_str().unwrap(),
+            "--cdp",
+            "http://10.0.0.5:9222",
+        ],
+    );
+    assert_eq!(out.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("loopback"));
+}

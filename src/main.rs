@@ -35,9 +35,16 @@ enum Cmd {
     Check {
         /// toml file with [[fact]] entries
         facts: PathBuf,
-        /// page to open
+        /// page to open in a fresh throwaway chrome
+        #[arg(long, conflicts_with = "cdp", required_unless_present = "cdp")]
+        url: Option<String>,
+        /// read-only check of a tab in a chrome that is already running
+        /// (http://127.0.0.1:PORT or its ws:// browser url; loopback only)
         #[arg(long)]
-        url: String,
+        cdp: Option<String>,
+        /// with --cdp: part of the url of the tab to check
+        #[arg(long, requires = "cdp")]
+        tab: Option<String>,
         /// chrome binary (default: WITNESS_CHROME, then known locations)
         #[arg(long)]
         chrome: Option<PathBuf>,
@@ -80,6 +87,8 @@ async fn run(cli: Cli) -> Result<Verdict> {
     let Cmd::Check {
         facts,
         url,
+        cdp,
+        tab,
         chrome,
         settle_ms,
         receipts,
@@ -91,8 +100,20 @@ async fn run(cli: Cli) -> Result<Verdict> {
     let facts = parse_facts(&src)?;
     let started = now_ms();
 
-    let browser = Browser::launch(LaunchOptions { chrome, verbose }).await?;
-    let opened = browser.open(&url, settle_ms).await;
+    // clap guarantees exactly one of --url and --cdp
+    let (browser, opened, mode) = match (&url, &cdp) {
+        (Some(url), _) => {
+            let b = Browser::launch(LaunchOptions { chrome, verbose }).await?;
+            let p = b.open(url, settle_ms).await;
+            (b, p, "launch")
+        }
+        (None, Some(addr)) => {
+            let b = Browser::attach(addr, verbose).await?;
+            let p = b.inspect(tab.as_deref()).await;
+            (b, p, "attach")
+        }
+        (None, None) => unreachable!("clap requires --url or --cdp"),
+    };
     let mut page = match opened {
         Ok(p) => p,
         Err(e) => {
@@ -120,6 +141,7 @@ async fn run(cli: Cli) -> Result<Verdict> {
     }
     let receipt = Receipt {
         witness_version: env!("CARGO_PKG_VERSION"),
+        mode,
         url_requested: url,
         url_final,
         dom_sha256,

@@ -13,7 +13,10 @@ use crate::domain::Verdict;
 #[derive(Debug, Serialize)]
 pub struct Receipt {
     pub witness_version: &'static str,
-    pub url_requested: String,
+    /// "launch": witness opened the page itself; "attach": read-only check of an existing tab
+    pub mode: &'static str,
+    /// the --url given; none in attach mode
+    pub url_requested: Option<String>,
     pub url_final: Option<String>,
     pub dom_sha256: Option<String>,
     pub started_unix_ms: u128,

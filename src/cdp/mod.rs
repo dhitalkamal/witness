@@ -3,6 +3,7 @@
 //! launcher finds and starts a throwaway chrome, client speaks cdp over a
 //! websocket, page implements the check::Page port.
 
+pub mod attach;
 pub mod client;
 pub mod launcher;
 pub mod page;
@@ -30,6 +31,12 @@ pub struct LaunchOptions {
 
 pub struct Browser {
     client: Arc<Client>,
+    endpoint: String,
+    /// set when witness started this chrome; None when attached to someone else's
+    owned: Option<Owned>,
+}
+
+struct Owned {
     child: Child,
     // removed on drop; holds the throwaway profile so no real cookies are ever used
     _profile: tempfile::TempDir,
@@ -88,29 +95,111 @@ impl Browser {
         let client = Arc::new(Client::connect(&ws, opts.verbose).await?);
         Ok(Browser {
             client,
-            child,
-            _profile: profile,
+            endpoint: ws,
+            owned: Some(Owned {
+                child,
+                _profile: profile,
+            }),
         })
     }
 
-    /// open url in a new tab, wait for the load event plus `settle_ms`
-    pub async fn open(&self, url: &str, settle_ms: u64) -> Result<CdpPage> {
-        let c = &self.client;
-        let target = c
-            .call("Target.createTarget", json!({ "url": "about:blank" }), None)
+    /// connect to a chrome someone else started. read-only: see inspect and open.
+    pub async fn attach(addr: &str, verbose: bool) -> Result<Browser> {
+        let ws = attach::resolve_ws(addr).await?;
+        let client = Arc::new(Client::connect(&ws, verbose).await?);
+        Ok(Browser {
+            client,
+            endpoint: ws,
+            owned: None,
+        })
+    }
+
+    /// browser websocket url, for handing to another witness or a test
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// open page tabs, in the browser's order
+    pub async fn tabs(&self) -> Result<Vec<attach::Tab>> {
+        let res = self
+            .client
+            .call("Target.getTargets", json!({}), None)
             .await?;
-        let target_id = target["targetId"].as_str().context("no targetId")?;
-        let attached = c
+        let infos = res["targetInfos"].as_array().cloned().unwrap_or_default();
+        Ok(infos
+            .iter()
+            .filter(|t| t["type"] == "page")
+            .map(|t| attach::Tab {
+                id: t["targetId"].as_str().unwrap_or("").to_string(),
+                url: t["url"].as_str().unwrap_or("").to_string(),
+            })
+            .collect())
+    }
+
+    /// attach to an existing tab without touching it: no navigation, no input
+    pub async fn inspect(&self, filter: Option<&str>) -> Result<CdpPage> {
+        let tabs = self.tabs().await?;
+        let tab = attach::choose_tab(&tabs, filter)?;
+        let session = self.session_for(&tab.id).await?;
+        let tree = self
+            .client
+            .call("Page.getFrameTree", json!({}), Some(&session))
+            .await?;
+        let frame_id = tree["frameTree"]["frame"]["id"]
+            .as_str()
+            .context("tab has no main frame")?
+            .to_string();
+        self.isolated_page(session, &frame_id).await
+    }
+
+    async fn session_for(&self, target_id: &str) -> Result<String> {
+        let attached = self
+            .client
             .call(
                 "Target.attachToTarget",
                 json!({ "targetId": target_id, "flatten": true }),
                 None,
             )
             .await?;
-        let session = attached["sessionId"]
+        Ok(attached["sessionId"]
             .as_str()
             .context("no sessionId")?
-            .to_string();
+            .to_string())
+    }
+
+    /// our own javascript world in the tab, out of reach of page scripts
+    async fn isolated_page(&self, session: String, frame_id: &str) -> Result<CdpPage> {
+        let world = self
+            .client
+            .call(
+                "Page.createIsolatedWorld",
+                json!({ "frameId": frame_id, "worldName": "witness" }),
+                Some(&session),
+            )
+            .await?;
+        let world = world["executionContextId"]
+            .as_i64()
+            .context("no isolated world")?;
+        Ok(CdpPage {
+            client: self.client.clone(),
+            session,
+            world,
+        })
+    }
+
+    /// open url in a new tab, wait for the load event plus `settle_ms`
+    pub async fn open(&self, url: &str, settle_ms: u64) -> Result<CdpPage> {
+        if self.owned.is_none() {
+            bail!(
+                "attach mode is read-only: witness will not open or navigate tabs in a browser it did not start"
+            );
+        }
+        let c = &self.client;
+        let target = c
+            .call("Target.createTarget", json!({ "url": "about:blank" }), None)
+            .await?;
+        let target_id = target["targetId"].as_str().context("no targetId")?;
+        let session = self.session_for(target_id).await?;
         let s = Some(session.as_str());
         c.call("Page.enable", json!({}), s).await?;
 
@@ -135,32 +224,24 @@ impl Browser {
             )
         })?;
         tokio::time::sleep(Duration::from_millis(settle_ms)).await;
-
-        let world = c
-            .call(
-                "Page.createIsolatedWorld",
-                json!({ "frameId": frame_id, "worldName": "witness" }),
-                s,
-            )
-            .await?;
-        let world = world["executionContextId"]
-            .as_i64()
-            .context("no isolated world")?;
-        Ok(CdpPage {
-            client: c.clone(),
-            session,
-            world,
-        })
+        self.isolated_page(session, &frame_id).await
     }
 
     /// close chrome; the temp profile is removed when self drops
-    pub async fn close(mut self) {
+    /// owned: close chrome (the temp profile goes when self drops).
+    /// attached: only disconnect; the user's browser and tabs stay as they were.
+    pub async fn close(self) {
+        let Some(mut owned) = self.owned else {
+            // dropping the client closes our websocket, which ends every session
+            // we attached; chrome itself keeps running
+            return;
+        };
         let _ = self.client.call("Browser.close", json!({}), None).await;
-        if tokio::time::timeout(Duration::from_secs(5), self.child.wait())
+        if tokio::time::timeout(Duration::from_secs(5), owned.child.wait())
             .await
             .is_err()
         {
-            let _ = self.child.kill().await;
+            let _ = owned.child.kill().await;
         }
     }
 }
