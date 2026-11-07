@@ -31,6 +31,9 @@ pub(crate) async fn cmd_run(a: RunArgs) -> Result<u8> {
         chrome: a.chrome,
         verbose: a.verbose,
         receipts: a.receipts,
+        show: a.show,
+        // slow enough to follow by eye when shown, full speed otherwise
+        slow_ms: a.slow_ms.unwrap_or(if a.show { 800 } else { 0 }),
     };
     let out = replay(&route, &opts).await?;
 

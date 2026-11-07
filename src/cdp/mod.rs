@@ -9,6 +9,7 @@ pub mod client;
 pub mod launcher;
 pub mod page;
 pub mod shape;
+mod show;
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -29,6 +30,8 @@ pub struct LaunchOptions {
     pub chrome: Option<PathBuf>,
     /// log every cdp message to stderr
     pub verbose: bool,
+    /// open a visible window (needs a full chrome, not the headless shell)
+    pub show: bool,
 }
 
 pub struct Browser {
@@ -50,12 +53,15 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 impl Browser {
     pub async fn launch(opts: LaunchOptions) -> Result<Browser> {
         let env = std::env::var_os("WITNESS_CHROME").map(PathBuf::from);
-        let bin =
-            launcher::find_chrome(opts.chrome.as_deref(), env, &launcher::default_candidates())?;
+        let bin = launcher::pick_chrome(
+            opts.chrome.as_deref(),
+            env,
+            &launcher::default_candidates(),
+            opts.show,
+        )?;
         let profile = tempfile::tempdir().context("creating temp profile")?;
         let mut child = Command::new(&bin)
             .args([
-                "--headless=new",
                 // port 0: chrome picks a free port and writes it to DevToolsActivePort
                 "--remote-debugging-port=0",
                 "--remote-debugging-address=127.0.0.1",
@@ -66,6 +72,12 @@ impl Browser {
                 "--disable-background-networking",
                 "--mute-audio",
             ])
+            // invisible unless asked; a shown window gets a size people can follow
+            .arg(if opts.show {
+                "--window-size=1280,900"
+            } else {
+                "--headless=new"
+            })
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())

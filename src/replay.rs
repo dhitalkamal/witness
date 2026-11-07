@@ -20,6 +20,10 @@ pub struct ReplayOptions {
     pub chrome: Option<PathBuf>,
     pub verbose: bool,
     pub receipts: PathBuf,
+    /// run in a visible window
+    pub show: bool,
+    /// pause this long before each action, with the target highlighted
+    pub slow_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -59,9 +63,17 @@ pub async fn replay(route: &Route, opts: &ReplayOptions) -> Result<Replayed> {
     let browser = Browser::launch(LaunchOptions {
         chrome: opts.chrome.clone(),
         verbose: opts.verbose,
+        show: opts.show,
     })
     .await?;
-    let ran = run_steps(&browser, route).await;
+    let ran = run_steps(&browser, route, opts.slow_ms).await;
+    if opts.show {
+        // leave the final page on screen for a moment before the window closes
+        tokio::time::sleep(std::time::Duration::from_millis(
+            (opts.slow_ms * 3).max(2000),
+        ))
+        .await;
+    }
     browser.close().await;
     let (steps, url_final) = ran?;
 
@@ -99,13 +111,17 @@ pub async fn replay(route: &Route, opts: &ReplayOptions) -> Result<Replayed> {
     })
 }
 
-async fn run_steps(browser: &Browser, route: &Route) -> Result<(Vec<StepOutcome>, Option<String>)> {
+async fn run_steps(
+    browser: &Browser,
+    route: &Route,
+    slow_ms: u64,
+) -> Result<(Vec<StepOutcome>, Option<String>)> {
     let mut page = browser.open(&route.start, 300).await?;
     let mut out = Vec::new();
     for (i, step) in route.steps.iter().enumerate() {
         guard(&mut page, step, route).await?;
         let action = redact(&describe(step), &route.secrets);
-        let outcome = match page.act(step).await {
+        let outcome = match page.act(step, slow_ms).await {
             Err(e) => {
                 // a target that is gone fails the step; anything else means we could not tell
                 let verdict = match e.downcast_ref::<Miss>() {

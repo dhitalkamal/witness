@@ -89,6 +89,12 @@ pub(crate) struct RunArgs {
     /// where receipts go
     #[arg(long, default_value = ".witness/receipts")]
     pub(crate) receipts: PathBuf,
+    /// replay in a visible chrome window, pausing and highlighting each step
+    #[arg(long)]
+    pub(crate) show: bool,
+    /// pause before each action in milliseconds (default 800 with --show, else 0)
+    #[arg(long, value_name = "MS")]
+    pub(crate) slow_ms: Option<u64>,
     /// log devtools protocol traffic to stderr (not redacted: debug only)
     #[arg(short, long)]
     pub(crate) verbose: bool,
@@ -171,6 +177,7 @@ async fn cmd_check(a: CheckArgs) -> Result<u8> {
             let b = Browser::launch(LaunchOptions {
                 chrome: a.chrome,
                 verbose: a.verbose,
+                show: false,
             })
             .await?;
             let p = b.open(url, a.settle_ms).await;

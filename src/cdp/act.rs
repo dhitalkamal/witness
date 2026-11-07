@@ -62,13 +62,17 @@ const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 impl CdpPage {
     /// perform one step's action; Ok(settled) once the page has caught up with it
-    pub async fn act(&mut self, step: &Step) -> Result<bool> {
+    /// `slow_ms` > 0 pauses before acting, with the target highlighted, so a person can follow
+    pub async fn act(&mut self, step: &Step, slow_ms: u64) -> Result<bool> {
         // subscribe first, so a navigation started by the action cannot be missed
         let mut events = self.client.events();
         let node = match &step.target {
             Some(t) => Some(self.resolve(t).await?),
             None => None,
         };
+        if slow_ms > 0 {
+            self.spotlight(node, slow_ms).await;
+        }
         match (&step.action, node) {
             (Action::Goto { url }, _) => return self.goto(url, &mut events).await,
             (Action::Click, Some(n)) => self.click(n).await?,

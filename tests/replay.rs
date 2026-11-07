@@ -148,3 +148,17 @@ async fn an_in_page_navigation_does_not_wait_for_a_load_that_never_comes() {
         started.elapsed()
     );
 }
+
+#[tokio::test]
+async fn a_slowed_highlighted_run_behaves_like_a_normal_one() {
+    // the --show path minus the window: pauses and highlights before each action
+    let r = parse_route(&route(BUY), &inputs()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let opts = ReplayOptions {
+        receipts: dir.path().to_path_buf(),
+        slow_ms: 60,
+        ..Default::default()
+    };
+    let out = replay(&r, &opts).await.unwrap();
+    assert_eq!(out.verdict, Verdict::Yes, "{:?}", out.steps);
+}

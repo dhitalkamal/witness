@@ -93,6 +93,11 @@ must hold right after it:
     target = { role = "button", name = "Add to cart", near = "Backpack" }
     expect = [ { element = { role = "button", name = "Cart, 1 items" } } ]
 
+To watch a replay, add `--show`: it runs in a visible Chrome window (a full
+Chrome, not the headless shell), pauses 0.8 s before each action with the
+target highlighted, and keeps the final page up for a moment. `--slow-ms N`
+changes the pause (0 for full speed).
+
 Actions: goto, click, type, select, press (Enter, Tab, Escape). Targets use
 role and accessible name, like facts; `near` picks, among same-named elements,
 the one closest to that text, and witness stops rather than guess when that is
