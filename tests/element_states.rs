@@ -113,3 +113,23 @@ async fn counts_are_exact() {
         assert_eq!(v, *want, "{case}: {why:?}");
     }
 }
+
+#[tokio::test]
+async fn evidence_names_elements_matched_by_their_text() {
+    // list items have no accessible name; they match on visible text, and the
+    // evidence must show that text, not an empty name
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/states.html");
+    let b = Browser::launch(LaunchOptions::default()).await.unwrap();
+    let mut page = b
+        .open(&format!("file://{}", p.display()), 100)
+        .await
+        .unwrap();
+    let facts = parse_facts(&el("role = \"listitem\", name = \"Bike Light\"")).unwrap();
+    let out = run(&mut page, &facts).await.0;
+    b.close().await;
+    assert_eq!(
+        out[0].evidence.as_deref(),
+        Some("listitem \"Bike Light\""),
+        "{out:?}"
+    );
+}

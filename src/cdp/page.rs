@@ -244,14 +244,19 @@ impl Page for CdpPage {
     }
 
     async fn elements(&mut self, role: &str, name: Option<&str>) -> Result<Vec<Found>> {
-        let hits = self.matching(role, name).await?;
-        hits.iter()
-            .map(|(_, n)| {
-                Ok(Found {
-                    name: ax_str(n, "name").trim().to_string(),
-                    states: shape::ax_states(n)?,
-                })
-            })
-            .collect()
+        let mut out = Vec::new();
+        for (node, ax) in self.matching(role, name).await? {
+            // roles that take no name (listitem) are known by their visible text.
+            // evidence only: whether it matched was already decided above
+            let mut shown = ax_str(&ax, "name").trim().to_string();
+            if shown.is_empty() {
+                shown = self.node_text(&node.frame, &ax).await.unwrap_or_default();
+            }
+            out.push(Found {
+                name: shown,
+                states: shape::ax_states(&ax)?,
+            });
+        }
+        Ok(out)
     }
 }
