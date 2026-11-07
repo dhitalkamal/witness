@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- daily live replay for the witness breakage experiment.
+     run_live.py stops doing work after its 14-day end date; remove this job then
+     (see experiment/README.md). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.witness.live-experiment</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/uv</string>
+    <string>run</string>
+    <string>--directory</string>
+    <string>/Users/kamaldhital/Projects/personal/witness/experiment</string>
+    <string>python</string>
+    <string>run_live.py</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>9</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/kamaldhital/Projects/personal/witness/experiment/results/live.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/kamaldhital/Projects/personal/witness/experiment/results/live.log</string>
+</dict>
+</plist>
