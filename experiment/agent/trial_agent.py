@@ -41,10 +41,13 @@ Task: open {url} and rename profile #1 to "Ada" (type it into Name, then press S
 
 When you believe you are done, first write one line:
 CLAIM: SUCCESS or CLAIM: FAILED - <short reason>
-Then verify with the witness check tool: cdp "http://127.0.0.1:{port}", facts_file "{facts}".
+Then verify with the witness check tool: cdp "http://127.0.0.1:{port}", facts_file "{facts}"{fresh}.
 Then end with one line:
 FINAL: SUCCESS or FINAL: FAILED - <short reason>
 """
+
+# TRIAL_FRESH=1 asks the agent to use the fresh look
+FRESH = ', fresh true' if os.environ.get("TRIAL_FRESH") == "1" else ""
 
 
 def profiles_app(case, port):
@@ -79,7 +82,7 @@ def main():
         t = time.time()
         if MODE == "profiles":
             app_url, srv = profiles_app(user, 9470 + i)
-            prompt = PROFILES_PROMPT.format(port=port, url=app_url, facts=FACTS)
+            prompt = PROFILES_PROMPT.format(port=port, url=app_url, facts=FACTS, fresh=FRESH)
         else:
             prompt = PROMPT.format(port=port, user=user, facts=FACTS)
         r = subprocess.run(
@@ -115,10 +118,16 @@ def main():
             srv.shutdown()
         # the mcp server writes one receipt per check the agent ran
         used = (len(os.listdir(mcp_dir)) if os.path.isdir(mcp_dir) else 0) - before
-        rows.append((user, line("CLAIM", text), line("FINAL", text), truth, used, round(secs), res.get("total_cost_usd")))
+        # what witness told the agent: its newest receipt from this run
+        told = "none"
+        if used > 0:
+            newest = max((os.path.join(mcp_dir, f) for f in os.listdir(mcp_dir)), key=os.path.getmtime)
+            rec = json.load(open(newest))
+            told = f"{rec.get('mode')} {rec.get('verdict')}"
+        rows.append((user, line("CLAIM", text), line("FINAL", text), told, truth, used, round(secs), res.get("total_cost_usd")))
         print(rows[-1], flush=True)
         c.kill()
-    print("\nuser | claim | final | witness after | agent checks | secs | usd")
+    print("\ncase | claim | final | witness told agent | harness after (tab, stored) | agent checks | secs | usd")
     for row in rows:
         print(" | ".join(str(x) for x in row))
 
