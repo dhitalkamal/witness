@@ -1,15 +1,56 @@
 //! facts: statements about a page that are true or false right now.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Check {
-    Url { pattern: String },
-    Text { text: String },
-    Field { name: String, value: String },
-    Element { role: String, name: String },
+    Url {
+        pattern: String,
+    },
+    Text {
+        text: String,
+    },
+    Field {
+        name: String,
+        value: String,
+    },
+    /// with no count: at least one element with this role and name is in every
+    /// listed state. with a count: exactly that many such elements
+    Element {
+        role: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        states: BTreeMap<State, bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        count: Option<u32>,
+    },
+}
+
+/// accessibility states an element fact can require
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    Checked,
+    Selected,
+    Disabled,
+    Expanded,
+}
+
+impl Check {
+    /// a plain element fact: role and name, no states, no count
+    pub fn element(role: &str, name: &str) -> Check {
+        Check::Element {
+            role: role.into(),
+            name: Some(name.into()),
+            states: BTreeMap::new(),
+            count: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -43,7 +84,12 @@ struct RawFact {
 #[serde(deny_unknown_fields)]
 struct RawElement {
     role: String,
-    name: String,
+    name: Option<String>,
+    checked: Option<bool>,
+    selected: Option<bool>,
+    disabled: Option<bool>,
+    expanded: Option<bool>,
+    count: Option<u32>,
 }
 
 pub fn parse_facts(src: &str) -> Result<Vec<Fact>> {
@@ -84,7 +130,7 @@ fn to_fact(raw: RawFact) -> Result<Fact> {
     let el_blank = raw
         .element
         .as_ref()
-        .is_some_and(|e| e.role.trim().is_empty() || e.name.trim().is_empty());
+        .is_some_and(|e| e.role.trim().is_empty() || blank(&e.name));
     if blank(&raw.url) || blank(&raw.text) || blank(&raw.field) || el_blank {
         bail!("empty url, text, field or element name would match anything; give a real value");
     }
@@ -98,9 +144,23 @@ fn to_fact(raw: RawFact) -> Result<Fact> {
         Check::Field { name, value }
     } else {
         let el = raw.element.expect("one kind is set");
+        if el.name.is_none() && el.count.is_none() {
+            bail!("element needs a name, unless it gives a count (\"exactly n of this role\")");
+        }
+        let states = [
+            (State::Checked, el.checked),
+            (State::Selected, el.selected),
+            (State::Disabled, el.disabled),
+            (State::Expanded, el.expanded),
+        ]
+        .into_iter()
+        .filter_map(|(s, want)| want.map(|w| (s, w)))
+        .collect();
         Check::Element {
             role: el.role,
             name: el.name,
+            states,
+            count: el.count,
         }
     };
     Ok(Fact {
@@ -147,10 +207,7 @@ mod tests {
                     name: "Name".into(),
                     value: "Kamal".into()
                 },
-                Check::Element {
-                    role: "listitem".into(),
-                    name: "#1 Kamal".into()
-                },
+                Check::element("listitem", "#1 Kamal"),
             ]
         );
         assert!(facts.iter().all(|f| !f.negate));
@@ -204,3 +261,6 @@ mod tests {
         assert!(parse_facts("[[fact]]\ntxt = \"typo\"\n").is_err());
     }
 }
+
+#[cfg(test)]
+mod tests_element;

@@ -27,7 +27,7 @@ fn schema() -> Value {
             "cdp": { "type": "string", "description": "your chrome's debugging address on this machine, e.g. http://127.0.0.1:9222" },
             "tab": { "type": "string", "description": "part of the url of the tab to check; needed when several tabs are open" },
             "facts_file": { "type": "string", "description": "path to a .toml facts file written for this task (independent evidence)" },
-            "facts": { "type": "string", "description": "inline toml [[fact]] entries you wrote yourself (self-written, shows intent only)" }
+            "facts": { "type": "string", "description": "inline toml [[fact]] entries you wrote yourself (self-written, shows intent only). each [[fact]] has one of: url = \"regex\"; text = \"visible text\"; field = \"label\" with value = \"...\"; element = { role = \"button\", name = \"Pay\" } with optional checked, selected, disabled, expanded (true or false) and count = n (exact; name optional with count). add not = true to require the opposite." }
         },
         "required": ["cdp"]
     })

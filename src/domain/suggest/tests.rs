@@ -104,19 +104,10 @@ fn url_fact_uses_the_path_without_query_and_anchors_it() {
 fn state_carrying_names_headings_and_main_text_are_suggested() {
     let c = checks(&suggest(Some(&inventory()), &cart(), None));
     assert!(
-        c.contains(&Check::Element {
-            role: "button".into(),
-            name: "Cart, 1 items".into()
-        }),
+        c.contains(&Check::element("button", "Cart, 1 items")),
         "{c:?}"
     );
-    assert!(
-        c.contains(&Check::Element {
-            role: "heading".into(),
-            name: "Your Cart".into()
-        }),
-        "{c:?}"
-    );
+    assert!(c.contains(&Check::element("heading", "Your Cart")), "{c:?}");
     assert!(
         c.contains(&Check::Text {
             text: "Sauce Labs Backpack".into()
@@ -135,10 +126,7 @@ fn state_carrying_names_headings_and_main_text_are_suggested() {
 fn noise_is_left_out() {
     let c = checks(&suggest(Some(&inventory()), &cart(), None));
     // a plain button label carries no state; text outside main is chrome
-    assert!(!c.contains(&Check::Element {
-        role: "button".into(),
-        name: "Remove".into()
-    }));
+    assert!(!c.contains(&Check::element("button", "Remove")));
     assert!(!c.contains(&Check::Text {
         text: "Menu".into()
     }));

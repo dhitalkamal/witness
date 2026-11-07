@@ -88,10 +88,7 @@ async fn suggested_facts_hold_on_the_page_they_came_from() {
             name: "Name".into(),
             value: "Kamal".into(),
         },
-        Check::Element {
-            role: "heading".into(),
-            name: "Profiles".into(),
-        },
+        Check::element("heading", "Profiles"),
         Check::Text {
             text: "#2 Kamal".into(),
         },

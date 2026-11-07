@@ -10,14 +10,27 @@ use serde::Deserialize;
 use super::fact::{Fact, fact_from_toml};
 
 mod dialog;
+mod hosts;
+pub use hosts::{host_allowed, host_of, redact};
 pub use dialog::{Answer, DialogPlan, Popup, decide, judge};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub role: String,
-    pub name: String,
-    /// pick, among same-named elements, the one closest to this text
+    /// None: any element of the role, for controls with no accessible name
+    pub name: Option<String>,
+    /// pick, among matching elements, the one closest to this text
     pub near: Option<String>,
+}
+
+impl Target {
+    /// how messages name the target: button "Pay", or textbox (any name)
+    pub fn label(&self) -> String {
+        match &self.name {
+            Some(n) => format!("{} {n:?}", self.role),
+            None => format!("{} (any name)", self.role),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,7 +111,7 @@ struct RawStep {
 #[serde(deny_unknown_fields)]
 struct RawTarget {
     role: String,
-    name: String,
+    name: Option<String>,
     near: Option<String>,
 }
 
@@ -200,6 +213,12 @@ fn fill(v: &mut toml::Value, values: &BTreeMap<String, String>) -> Result<()> {
 }
 
 fn to_step(s: RawStep) -> Result<Step> {
+    if s.target
+        .as_ref()
+        .is_some_and(|t| t.name.as_deref().is_some_and(|n| n.trim().is_empty()))
+    {
+        bail!("target name is empty; leave name out to match by role, with near to choose");
+    }
     let target = s.target.map(|t| Target {
         role: t.role,
         name: t.name,
@@ -257,36 +276,6 @@ fn to_step(s: RawStep) -> Result<Step> {
         wait,
         dialog,
     })
-}
-
-/// host of a url for the allow list; file:// pages count as "file"
-pub fn host_of(url: &str) -> String {
-    let Some((scheme, rest)) = url.split_once("://") else {
-        return String::new();
-    };
-    if scheme.eq_ignore_ascii_case("file") {
-        return "file".into();
-    }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    // drop user@ and :port
-    let host = authority.rsplit('@').next().unwrap_or("");
-    let host = host.split(':').next().unwrap_or("");
-    host.to_ascii_lowercase()
-}
-
-pub fn host_allowed(url: &str, allow: &[String]) -> bool {
-    let host = host_of(url);
-    !host.is_empty() && allow.iter().any(|a| a.eq_ignore_ascii_case(&host))
-}
-
-/// replace every secret value with *** so it never reaches a receipt or log
-pub fn redact(s: &str, secrets: &[String]) -> String {
-    secrets
-        .iter()
-        .filter(|x| !x.is_empty())
-        .fold(s.to_string(), |acc, secret| {
-            acc.replace(secret.as_str(), "***")
-        })
 }
 
 #[cfg(test)]

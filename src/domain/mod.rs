@@ -5,5 +5,5 @@ pub mod route;
 pub mod suggest;
 pub mod verdict;
 
-pub use fact::{Check, Fact, parse_facts};
+pub use fact::{Check, Fact, State, parse_facts};
 pub use verdict::{Verdict, exit_code, overall, snippet};

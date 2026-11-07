@@ -13,6 +13,7 @@ use sha2::{Digest, Sha256};
 
 use super::client::Client;
 use super::shape;
+use crate::check::element::Found;
 use crate::check::{Lookup, Page};
 use crate::domain::suggest::{AxItem, FIELD_ROLES, Snapshot};
 
@@ -138,14 +139,19 @@ impl CdpPage {
     /// accessibility nodes with this role and name. elements whose role takes no
     /// name (listitem, paragraph) fall back to their visible text. shared by element
     /// facts and replay targets so both find things the same way.
-    pub(super) async fn matching(&self, role: &str, name: &str) -> Result<Vec<Value>> {
+    /// elements with this role, and this accessible name when one is given
+    pub(super) async fn matching(&self, role: &str, name: Option<&str>) -> Result<Vec<Value>> {
         let mut hits = Vec::new();
         for node in self.ax_query(None, Some(role)).await? {
+            let Some(name) = name else {
+                hits.push(node);
+                continue;
+            };
             let ax_name = ax_str(&node, "name");
             let matched = if ax_name.is_empty() {
-                self.node_text(&node).await? == name
+                same_name(&self.node_text(&node).await?, name)
             } else {
-                ax_name == name
+                same_name(&ax_name, name)
             };
             if matched {
                 hits.push(node);
@@ -239,6 +245,13 @@ impl CdpPage {
     }
 }
 
+/// names compared the way a person reads them: label markup often leaves
+/// stray spaces (chrome reports "<label> <input> Remember me</label>" as
+/// " Remember me"), which must not turn a real match into "no"
+fn same_name(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
 fn ax_str(node: &Value, key: &str) -> String {
     node[key]["value"].as_str().unwrap_or("").to_string()
 }
@@ -273,12 +286,15 @@ impl Page for CdpPage {
         })
     }
 
-    async fn element(&mut self, role: &str, name: &str) -> Result<Lookup> {
+    async fn elements(&mut self, role: &str, name: Option<&str>) -> Result<Vec<Found>> {
         let hits = self.matching(role, name).await?;
-        Ok(match hits.len() {
-            0 => Lookup::None,
-            1 => Lookup::One(format!("{role} {name:?}")),
-            n => Lookup::Many(n),
-        })
+        hits.iter()
+            .map(|n| {
+                Ok(Found {
+                    name: ax_str(n, "name").trim().to_string(),
+                    states: shape::ax_states(n)?,
+                })
+            })
+            .collect()
     }
 }

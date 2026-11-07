@@ -79,10 +79,7 @@ fn popularity_counts_and_relative_times_are_not_facts() {
             "{gone} kept: {c:?}"
         );
     }
-    assert!(c.contains(&Check::Element {
-        role: "button".into(),
-        name: "Cart, 1 items".into()
-    }));
+    assert!(c.contains(&Check::element("button", "Cart, 1 items")));
     assert!(c.contains(&Check::Text {
         text: "$29.99".into()
     }));
@@ -102,14 +99,8 @@ fn headings_outside_main_are_site_chrome() {
         ],
     };
     let c = checks(&suggest(None, &snap, None));
-    assert!(c.contains(&Check::Element {
-        role: "heading".into(),
-        name: "ripgrep".into()
-    }));
-    assert!(!c.contains(&Check::Element {
-        role: "heading".into(),
-        name: "Navigation Menu".into()
-    }));
+    assert!(c.contains(&Check::element("heading", "ripgrep")));
+    assert!(!c.contains(&Check::element("heading", "Navigation Menu")));
 }
 
 #[test]
@@ -123,13 +114,7 @@ fn pages_without_a_main_area_still_get_suggestions() {
         ],
     };
     let c = checks(&suggest(None, &snap, None));
-    assert!(
-        c.contains(&Check::Element {
-            role: "heading".into(),
-            name: "Results".into()
-        }),
-        "{c:?}"
-    );
+    assert!(c.contains(&Check::element("heading", "Results")), "{c:?}");
     assert!(
         c.contains(&Check::Text {
             text: "Order 42 placed".into()
@@ -162,17 +147,11 @@ fn unlike_drops_what_another_page_of_the_site_also_shows() {
         ],
     };
     let c = checks(&suggest(None, &regex_page, Some(&serde_page)));
-    assert!(!c.contains(&Check::Element {
-        role: "heading".into(),
-        name: "Modules".into()
-    }));
+    assert!(!c.contains(&Check::element("heading", "Modules")));
     assert!(!c.contains(&Check::Text {
         text: "Structs".into()
     }));
-    assert!(c.contains(&Check::Element {
-        role: "heading".into(),
-        name: "Crate regex".into()
-    }));
+    assert!(c.contains(&Check::element("heading", "Crate regex")));
     assert!(c.contains(&Check::Text {
         text: "An implementation of regular expressions".into()
     }));

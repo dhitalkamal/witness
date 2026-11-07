@@ -30,6 +30,21 @@ rejected because they would match anything.
 An `element` fact means "at least one such element exists". A `field` fact with
 two fields of the same label is unknown: witness will not pick one.
 
+Element facts can also ask for states and exact counts:
+
+    element = { role = "checkbox", name = "Remember me", checked = true }
+    element = { role = "tab", name = "Billing", selected = true }
+    element = { role = "button", name = "Pay", disabled = false }
+    element = { role = "row", count = 3 }
+    element = { role = "listitem", name = "Backpack", count = 1 }
+
+States are checked, selected, disabled and expanded (true or false); one
+element must have all of them. A state the element does not report counts as
+false, and a half-ticked ("mixed") checkbox is neither checked nor unchecked.
+`count` is exact and counts elements in the listed states; `name` may be left
+out only together with `count`. Names are compared with spaces collapsed, so
+stray whitespace in a label does not matter.
+
 ## Commands
 
     witness check facts.toml --url https://example.com/orders/123
@@ -112,7 +127,9 @@ target highlighted, and keeps the final page up for a moment. `--slow-ms N`
 changes the pause (0 for full speed).
 
 Actions: goto, click, type, select, press (Enter, Tab, Escape). Targets use
-role and accessible name, like facts; `near` picks, among same-named elements,
+role and accessible name, like facts. A control with no name (an input with
+only text beside it) is targeted by role alone, `target = { role = "textbox",
+near = "Phone" }`. `near` picks, among matching elements,
 the one closest to that text, and witness stops rather than guess when that is
 still not one element. The run stops at the first step that is not all yes and
 writes one receipt for the whole route, with every secret replaced by ***.

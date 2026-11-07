@@ -24,7 +24,7 @@ impl std::fmt::Display for Miss {
             Miss::None(what) => write!(f, "{what}"),
             Miss::Many(n, what) => write!(
                 f,
-                "{n} matches for {what}, refusing to pick one; add near = \"...\""
+                "{n} matches for {what}, refusing to pick one; add near = \"...\" or make it more specific"
             ),
             Miss::Covered(what) => write!(
                 f,
@@ -36,13 +36,26 @@ impl std::fmt::Display for Miss {
 
 impl std::error::Error for Miss {}
 
-// levels from the element up to the closest ancestor whose text contains `near`
-const NEAR_DEPTH: &str = r#"function (near) {
-  let d = 0;
-  for (let el = this; el; el = el.parentElement, d++) {
-    if ((el.innerText || "").includes(near)) return d;
+// how close the element is to the text `near`, as [depth, gap]: depth is the
+// levels up to the closest ancestor whose text contains it; gap breaks ties
+// among elements sharing that ancestor (bare text beside checkboxes in one
+// form) by the number of nodes between the element and the nearest text node
+// holding `near`, in document order. [-1, -1] when no ancestor has the text
+const NEAR_SCORE: &str = r#"function (near) {
+  let d = 0, root = this;
+  for (; root; root = root.parentElement, d++) {
+    if ((root.innerText || "").includes(near)) break;
   }
-  return -1;
+  if (!root) return [-1, -1];
+  const walk = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  let i = 0, me = -1, gap = 1e9;
+  const hits = [];
+  for (let n = walk.currentNode; n; n = walk.nextNode(), i++) {
+    if (n === this) me = i;
+    if (n.nodeType === 3 && n.data.includes(near)) hits.push(i);
+  }
+  for (const h of hits) gap = Math.min(gap, Math.abs(h - me));
+  return [d, gap];
 }"#;
 
 /// most names listed when explaining a missing target
@@ -51,9 +64,9 @@ const SHOWN: usize = 8;
 impl CdpPage {
     /// the single element a target names, or Miss
     pub async fn resolve(&mut self, t: &Target) -> Result<i64> {
-        let what = format!("{} {:?}", t.role, t.name);
+        let what = t.label();
         let mut ids = Vec::new();
-        for node in self.matching(&t.role, &t.name).await? {
+        for node in self.matching(&t.role, t.name.as_deref()).await? {
             ids.push(
                 node["backendDOMNodeId"]
                     .as_i64()
@@ -66,18 +79,22 @@ impl CdpPage {
         let Some(near) = &t.near else {
             return pick(ids, what);
         };
-        let mut depths = Vec::new();
+        let mut scores = Vec::new();
         for id in &ids {
-            let d = self.on_node(*id, NEAR_DEPTH, vec![json!(near)]).await?;
-            depths.push(d.as_i64().context("near check returned no number")?);
+            let d = self.on_node(*id, NEAR_SCORE, vec![json!(near)]).await?;
+            let pair = d
+                .as_array()
+                .and_then(|a| Some((a.first()?.as_i64()?, a.get(1)?.as_i64()?)))
+                .context("near check returned no score")?;
+            scores.push(pair);
         }
-        let best = depths.iter().copied().filter(|d| *d >= 0).min();
+        let best = scores.iter().copied().filter(|(d, _)| *d >= 0).min();
         let what = format!("{what} near {near:?}");
         match best {
             Some(b) => pick(
                 ids.iter()
-                    .zip(&depths)
-                    .filter(|(_, d)| **d == b)
+                    .zip(&scores)
+                    .filter(|(_, s)| **s == b)
                     .map(|(i, _)| *i)
                     .collect(),
                 what,
@@ -128,10 +145,7 @@ impl CdpPage {
         if have.is_empty() {
             have = "none".into();
         }
-        format!(
-            "no {} {:?} on {url}; {}s here: {have}",
-            t.role, t.name, t.role
-        )
+        format!("no {} on {url}; {}s here: {have}", t.label(), t.role)
     }
 
     /// call a function on the element in our isolated world

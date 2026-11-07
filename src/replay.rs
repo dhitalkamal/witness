@@ -247,7 +247,7 @@ fn describe(step: &Step) -> String {
             .as_ref()
             .map(|n| format!(" near {n:?}"))
             .unwrap_or_default();
-        format!(" {} {:?}{near}", t.role, t.name)
+        format!(" {}{near}", t.label())
     });
     let target = target.unwrap_or_default();
     match &step.action {

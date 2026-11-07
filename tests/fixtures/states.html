@@ -1,0 +1,35 @@
+<!doctype html>
+<!-- every element state a fact can ask about, plus rows to count -->
+<html>
+<head><title>States</title></head>
+<body>
+<main>
+  <label><input type="checkbox" id="remember" checked> Remember me</label>
+  <label><input type="checkbox" id="news"> Send news</label>
+  <label><input type="checkbox" id="all"> Select all</label>
+  <div role="tablist" aria-label="Settings">
+    <button role="tab" aria-selected="true">Profile</button>
+    <button role="tab" aria-selected="false">Billing</button>
+  </div>
+  <button type="button" disabled>Pay</button>
+  <button type="button" aria-expanded="false" aria-controls="more">More options</button>
+  <div id="more" hidden>Hidden options</div>
+  <table aria-label="Cart">
+    <thead><tr><th>Item</th><th>Price</th></tr></thead>
+    <tbody>
+      <tr><td>Backpack</td><td>$29.99</td></tr>
+      <tr><td>Bike Light</td><td>$9.99</td></tr>
+    </tbody>
+  </table>
+  <ul>
+    <li>Backpack</li>
+    <li>Backpack</li>
+    <li>Bike Light</li>
+  </ul>
+</main>
+<script>
+  // indeterminate can only be set from script
+  document.getElementById("all").indeterminate = true;
+</script>
+</body>
+</html>

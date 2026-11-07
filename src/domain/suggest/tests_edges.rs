@@ -54,13 +54,8 @@ fn new_items_come_before_old_ones_for_elements_and_text() {
     let c = checks(&suggest(Some(&before), &after, None));
     let pos = |c2: Check| c.iter().position(|x| *x == c2).unwrap();
     assert!(
-        pos(Check::Element {
-            role: "heading".into(),
-            name: "New heading".into()
-        }) < pos(Check::Element {
-            role: "heading".into(),
-            name: "Old heading".into()
-        })
+        pos(Check::element("heading", "New heading"))
+            < pos(Check::element("heading", "Old heading"))
     );
     assert!(
         pos(Check::Text {
@@ -103,10 +98,7 @@ fn volatile_and_long_text_limits() {
         text: "y".repeat(81)
     }));
     // status messages carry state even without a digit
-    assert!(c.contains(&Check::Element {
-        role: "status".into(),
-        name: "Saved".into()
-    }));
+    assert!(c.contains(&Check::element("status", "Saved")));
 }
 
 #[test]

@@ -93,3 +93,50 @@ async fn a_button_under_a_sticky_footer_is_scrolled_clear_then_clicked() {
     let out = run("footer.html", steps).await;
     assert_eq!(out.verdict, Verdict::Yes, "{:?}", out.steps);
 }
+
+#[tokio::test]
+async fn a_target_without_a_name_is_found_by_role_and_near() {
+    let out = run(
+        "unnamed.html",
+        "[[step]]\ndo = \"type\"\ntarget = { role = \"textbox\", near = \"Phone\" }\ntext = \"555\"\n\
+         expect = [{ text = \"email= phone=555\" }]\n",
+    )
+    .await;
+    assert_eq!(out.verdict, Verdict::Yes, "{:?}", out.steps);
+}
+
+#[tokio::test]
+async fn a_target_without_a_name_or_near_refuses_to_guess() {
+    let out = run(
+        "unnamed.html",
+        "[[step]]\ndo = \"type\"\ntarget = { role = \"textbox\" }\ntext = \"555\"\n",
+    )
+    .await;
+    assert_eq!(out.verdict, Verdict::Unknown, "{:?}", out.steps);
+    let why = out.steps[0].detail.clone().unwrap_or_default();
+    assert!(why.contains("2 matches") && why.contains("near"), "{why}");
+}
+
+#[tokio::test]
+async fn near_prefers_the_element_closest_to_the_text_beside_it() {
+    let out = run(
+        "flat.html",
+        "[[step]]\ndo = \"click\"\ntarget = { role = \"checkbox\", near = \"checkbox 1\" }\n\
+         expect = [{ element = { role = \"checkbox\", checked = true, count = 2 } }]\n\
+         [[step]]\ndo = \"click\"\ntarget = { role = \"checkbox\", near = \"checkbox 2\" }\n\
+         expect = [{ element = { role = \"checkbox\", checked = true, count = 1 } }]\n",
+    )
+    .await;
+    assert_eq!(out.verdict, Verdict::Yes, "{:?}", out.steps);
+}
+
+#[tokio::test]
+async fn text_on_both_sides_is_still_a_tie_and_refused() {
+    // "Email [a] Phone [b]": a is just before Phone, b just after it
+    let out = run(
+        "flat.html",
+        "[[step]]\ndo = \"type\"\ntarget = { role = \"textbox\", near = \"Phone\" }\ntext = \"555\"\n",
+    )
+    .await;
+    assert_eq!(out.verdict, Verdict::Unknown, "{:?}", out.steps);
+}

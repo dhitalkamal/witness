@@ -9,7 +9,12 @@ use super::{AxItem, Check, Snapshot};
 /// would this element or text fact also hold on the other snapshot
 pub(super) fn shown_on(other: &Snapshot, check: &Check) -> bool {
     match check {
-        Check::Element { role, name } => other
+        // suggestions are plain role + name facts; snapshots hold no states
+        Check::Element {
+            role,
+            name: Some(name),
+            ..
+        } => other
             .items
             .iter()
             .any(|i| &i.role == role && &i.name == name),
@@ -50,7 +55,7 @@ pub(super) fn volatile(s: &str) -> bool {
 /// a text fact repeating an element's name adds nothing
 pub(super) fn same_words(a: &Check, b: &Check) -> bool {
     let words = |c: &Check| match c {
-        Check::Element { name, .. } => Some(name.clone()),
+        Check::Element { name, .. } => name.clone(),
         Check::Text { text } => Some(text.clone()),
         _ => None,
     };

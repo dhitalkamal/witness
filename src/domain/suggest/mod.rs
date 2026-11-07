@@ -103,14 +103,7 @@ pub fn suggest(
             } else {
                 "names current state"
             };
-            (
-                1,
-                Check::Element {
-                    role: it.role.clone(),
-                    name: it.name.clone(),
-                },
-                why,
-            )
+            (1, Check::element(&it.role, &it.name), why)
         } else if it.role == "StaticText"
             && content(it)
             // suggest only what the text check can see: typed values and button
@@ -233,11 +226,21 @@ pub fn to_toml(suggestions: &[Suggestion]) -> String {
             Check::Field { name, value } => {
                 format!("field = {}\nvalue = {}", quoted(name), quoted(value))
             }
-            Check::Element { role, name } => format!(
-                "element = {{ role = {}, name = {} }}",
-                quoted(role),
-                quoted(name)
-            ),
+            Check::Element {
+                role,
+                name,
+                states,
+                count,
+            } => {
+                let mut keys = vec![format!("role = {}", quoted(role))];
+                keys.extend(name.iter().map(|n| format!("name = {}", quoted(n))));
+                keys.extend(states.iter().map(|(s, on)| {
+                    let s = serde_json::to_value(s).unwrap_or_default();
+                    format!("{} = {on}", s.as_str().unwrap_or_default())
+                }));
+                keys.extend(count.iter().map(|c| format!("count = {c}")));
+                format!("element = {{ {} }}", keys.join(", "))
+            }
         };
         out.push_str(&format!("# {}\n[[fact]]\n{body}\n\n", s.why));
     }

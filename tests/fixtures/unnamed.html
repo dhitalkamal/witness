@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- inputs with no label at all, only text next to them, as on many old forms -->
+<html>
+<head><title>Unnamed</title></head>
+<body>
+<main>
+  <div><span>Email</span> <input id="email"></div>
+  <div><span>Phone</span> <input id="phone"></div>
+  <p id="out"></p>
+</main>
+<script>
+  const out = document.getElementById("out");
+  const show = () => {
+    out.textContent = "email=" + document.getElementById("email").value +
+      " phone=" + document.getElementById("phone").value;
+  };
+  document.getElementById("email").addEventListener("input", show);
+  document.getElementById("phone").addEventListener("input", show);
+</script>
+</body>
+</html>
