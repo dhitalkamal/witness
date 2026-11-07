@@ -32,6 +32,26 @@ const FIND_TEXT: &str = r#"function (needle) {
   return el.innerText.slice(0, 400);
 }"#;
 
+// single-page apps change the url first and render a moment later, so an agent
+// that checks right after a click can see the previous page. wait until the dom
+// has had no changes for QUIET_MS, giving up after SETTLE_MAX_MS. runs in our
+// isolated world, so page scripts cannot fake the quiet.
+const QUIET_MS: u64 = 300;
+const SETTLE_MAX_MS: u64 = 5000;
+const SETTLE: &str = r#"function (quietMs, maxMs) {
+  return new Promise((resolve) => {
+    let quiet;
+    const finish = (ok) => { observer.disconnect(); clearTimeout(quiet); clearTimeout(cap); resolve(ok); };
+    const observer = new MutationObserver(() => {
+      clearTimeout(quiet);
+      quiet = setTimeout(() => finish(true), quietMs);
+    });
+    observer.observe(document, { subtree: true, childList: true, characterData: true, attributes: true });
+    quiet = setTimeout(() => finish(true), quietMs);
+    const cap = setTimeout(() => finish(false), maxMs);
+  });
+}"#;
+
 const INNER_TEXT: &str =
     "function () { return (this.innerText || this.textContent || '').trim(); }";
 
@@ -110,6 +130,19 @@ impl CdpPage {
             )
             .await?;
         Ok(res["result"]["value"].as_str().unwrap_or("").to_string())
+    }
+
+    /// wait until the dom has been quiet for a moment; false if it never went quiet
+    pub async fn settle(&mut self) -> Result<bool> {
+        let res = self
+            .call(
+                "Runtime.callFunctionOn",
+                json!({ "functionDeclaration": SETTLE, "executionContextId": self.world,
+                        "arguments": [{ "value": QUIET_MS }, { "value": SETTLE_MAX_MS }],
+                        "awaitPromise": true, "returnByValue": true }),
+            )
+            .await?;
+        Ok(res["result"]["value"].as_bool().unwrap_or(false))
     }
 
     /// sha256 of the current dom, so a receipt can name the exact page it saw

@@ -91,3 +91,29 @@ async fn http_address_is_discovered_and_ambiguous_tabs_are_refused() {
     viewer.close().await;
     agent.close().await;
 }
+
+fn late() -> String {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/late.html");
+    format!("file://{}", p.display())
+}
+
+#[tokio::test]
+async fn attached_check_waits_for_late_rendering_content() {
+    // the agent's page has its final url but renders a moment later, like an spa
+    let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
+    agent.open(&late(), 0).await.unwrap();
+    let viewer = Browser::attach(agent.endpoint(), false).await.unwrap();
+    let mut page = viewer.inspect(Some("late.html")).await.unwrap();
+    let settled = page.settle().await.unwrap();
+    let facts = parse_facts("[[fact]]\ntext = \"Order confirmed\"\n").unwrap();
+    let verdicts: Vec<_> = run(&mut page, &facts)
+        .await
+        .0
+        .iter()
+        .map(|r| r.verdict)
+        .collect();
+    assert!(settled, "page should go quiet well within the limit");
+    assert_eq!(verdicts, vec![Verdict::Yes]);
+    viewer.close().await;
+    agent.close().await;
+}

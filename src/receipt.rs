@@ -15,10 +15,15 @@ pub struct Receipt {
     pub witness_version: &'static str,
     /// "launch": witness opened the page itself; "attach": read-only check of an existing tab
     pub mode: &'static str,
+    /// "independent": facts written by someone other than the agent being checked;
+    /// "self-written": the agent's own facts, which show intent, not proof
+    pub facts_source: &'static str,
     /// the --url given; none in attach mode
     pub url_requested: Option<String>,
     pub url_final: Option<String>,
     pub dom_sha256: Option<String>,
+    /// false: the page was still changing when checked, so verdicts may describe a moving target
+    pub page_settled: Option<bool>,
     pub started_unix_ms: u128,
     pub finished_unix_ms: u128,
     pub verdict: Verdict,

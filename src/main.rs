@@ -12,9 +12,10 @@ use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
 use witness::cdp::{Browser, LaunchOptions};
-use witness::check::{self, Page};
 use witness::domain::{Verdict, exit_code, parse_facts};
-use witness::receipt::{Receipt, now_ms};
+use witness::mcp::{self, tools::CheckTool};
+use witness::receipt::now_ms;
+use witness::run::{self, INDEPENDENT, Run};
 
 const TOOL_ERROR: u8 = 3;
 
@@ -58,6 +59,15 @@ enum Cmd {
         #[arg(short, long)]
         verbose: bool,
     },
+    /// run as an mcp server on stdio, offering the check tool to ai agents
+    Mcp {
+        /// where receipts go; tool calls cannot change this
+        #[arg(long, default_value = ".witness/receipts")]
+        receipts: PathBuf,
+        /// log devtools protocol traffic to stderr
+        #[arg(short, long)]
+        verbose: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -84,16 +94,23 @@ fn main() -> ExitCode {
 }
 
 async fn run(cli: Cli) -> Result<Verdict> {
-    let Cmd::Check {
-        facts,
-        url,
-        cdp,
-        tab,
-        chrome,
-        settle_ms,
-        receipts,
-        verbose,
-    } = cli.cmd;
+    let (facts, url, cdp, tab, chrome, settle_ms, receipts, verbose) = match cli.cmd {
+        Cmd::Mcp { receipts, verbose } => {
+            mcp::serve(CheckTool { receipts, verbose }).await?;
+            // stdin closed: a clean shutdown, exit 0
+            return Ok(Verdict::Yes);
+        }
+        Cmd::Check {
+            facts,
+            url,
+            cdp,
+            tab,
+            chrome,
+            settle_ms,
+            receipts,
+            verbose,
+        } => (facts, url, cdp, tab, chrome, settle_ms, receipts, verbose),
+    };
     let src =
         std::fs::read_to_string(&facts).with_context(|| format!("reading {}", facts.display()))?;
     // parse before launching chrome so a typo fails fast
@@ -114,19 +131,18 @@ async fn run(cli: Cli) -> Result<Verdict> {
         }
         (None, None) => unreachable!("clap requires --url or --cdp"),
     };
-    let mut page = match opened {
-        Ok(p) => p,
-        Err(e) => {
-            browser.close().await;
-            return Err(e);
-        }
+    let run = Run {
+        mode,
+        url_requested: url,
+        facts: &facts,
+        // a facts file given on the command line comes from the person running witness
+        facts_source: INDEPENDENT,
+        receipts: &receipts,
+        started_unix_ms: started,
     };
-    let (results, verdict) = check::run(&mut page, &facts).await;
-    let url_final = page.url().await.ok();
-    let dom_sha256 = page.dom_sha256().await.ok();
-    browser.close().await;
+    let checked = run::finish(browser, opened, run).await?;
 
-    for r in &results {
+    for r in &checked.results {
         let what = serde_json::to_string(&r.fact.check).unwrap_or_default();
         let not = if r.fact.negate { "not " } else { "" };
         let why = r
@@ -139,22 +155,10 @@ async fn run(cli: Cli) -> Result<Verdict> {
             format!("{:?}", r.verdict).to_lowercase()
         );
     }
-    let receipt = Receipt {
-        witness_version: env!("CARGO_PKG_VERSION"),
-        mode,
-        url_requested: url,
-        url_final,
-        dom_sha256,
-        started_unix_ms: started,
-        finished_unix_ms: now_ms(),
-        verdict,
-        facts: results,
-    };
-    let path = receipt.write_to(&receipts)?;
     eprintln!(
         "{} -> {}",
-        format!("{verdict:?}").to_lowercase(),
-        path.display()
+        format!("{:?}", checked.verdict).to_lowercase(),
+        checked.receipt.display()
     );
-    Ok(verdict)
+    Ok(checked.verdict)
 }
