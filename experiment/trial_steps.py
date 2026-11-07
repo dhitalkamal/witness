@@ -16,7 +16,10 @@ from trial_saucedemo import PORT, add, login, open_cart, sort
 
 HERE = Path(__file__).parent
 WITNESS = HERE.parent / "target" / "debug" / "witness"
-FACTS = HERE / "trial_facts_steps"
+import sys
+
+# facts set: trial_facts_steps (hand-written) or trial_facts_golden (suggested by witness)
+FACTS = HERE / (sys.argv[1] if len(sys.argv) > 1 else "trial_facts_steps")
 RESULTS = HERE / "results"
 
 
@@ -121,7 +124,7 @@ def main():
             rows.append({"scenario": name, "outcome": outcome, "steps": log})
             print(f"{outcome:12} {name}" + (f"  (caught at: {first_no})" if first_no else ""), flush=True)
     w.close()
-    (RESULTS / "trial-steps.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    (RESULTS / f"trial-steps-{FACTS.name}.jsonl").write_text("\n".join(json.dumps(r) for r in rows) + "\n")
 
 
 if __name__ == "__main__":

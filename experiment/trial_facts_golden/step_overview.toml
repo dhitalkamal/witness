@@ -1,0 +1,50 @@
+# suggested by witness: keep what must be true, delete the rest
+
+# page url (query dropped, it changes between runs)
+[[fact]]
+url = '/checkout\-step\-two\.html([?#].*)?$'
+
+# names current state
+[[fact]]
+element = { role = "button", name = "Cart, 1 items" }
+
+# new text in the main area
+[[fact]]
+text = "QTY"
+
+# new text in the main area
+[[fact]]
+text = "Description"
+
+# new text in the main area
+[[fact]]
+text = "Payment Information:"
+
+# new text in the main area
+[[fact]]
+text = "SauceCard #31337"
+
+# new text in the main area
+[[fact]]
+text = "Shipping Information:"
+
+# new text in the main area
+[[fact]]
+text = "Free Pony Express Delivery!"
+
+# new text in the main area
+[[fact]]
+text = "Price Total"
+
+# new text in the main area
+[[fact]]
+text = "Item total: $"
+
+# new text in the main area
+[[fact]]
+text = "29.99"
+
+# new text in the main area
+[[fact]]
+text = "Tax: $"
+
