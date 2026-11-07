@@ -6,6 +6,7 @@
 pub mod act;
 pub mod attach;
 pub mod client;
+pub mod dialogs;
 pub mod launcher;
 pub mod page;
 pub mod shape;

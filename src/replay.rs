@@ -13,11 +13,12 @@ const RECHECK_EVERY: Duration = Duration::from_millis(250);
 use anyhow::{Result, bail};
 use serde::Serialize;
 
+use crate::cdp::dialogs::DialogWatch;
 use crate::cdp::target::Miss;
 use crate::cdp::{Browser, CdpPage, LaunchOptions};
 use crate::check::{self, FactResult, Page};
-use crate::domain::Verdict;
-use crate::domain::route::{Action, Route, Step, host_allowed, host_of, redact};
+use crate::domain::route::{Action, Popup, Route, Step, host_allowed, host_of, judge, redact};
+use crate::domain::{Fact, Verdict};
 use crate::receipt::{now_ms, write_new};
 
 #[derive(Debug, Clone, Default)]
@@ -39,6 +40,8 @@ pub struct StepOutcome {
     pub verdict: Verdict,
     pub detail: Option<String>,
     pub facts: Vec<FactResult>,
+    /// native popups that opened during the step, and how witness answered
+    pub popups: Vec<Popup>,
 }
 
 #[derive(Debug, Clone)]
@@ -121,12 +124,17 @@ async fn run_steps(
     route: &Route,
     slow_ms: u64,
 ) -> Result<(Vec<StepOutcome>, Option<String>)> {
-    let mut page = browser.open(&route.start, 300).await?;
+    // open blank first so the popup watcher is listening before the start page
+    // loads; a popup shown while loading counts against step 1
+    let mut page = browser.open("about:blank", 0).await?;
+    let popups = DialogWatch::start(&page);
+    page.navigate(&route.start).await?;
     let mut out = Vec::new();
     for (i, step) in route.steps.iter().enumerate() {
         guard(&mut page, step, route).await?;
         let action = redact(&describe(step), &route.secrets);
-        let outcome = match page.act(step, slow_ms).await {
+        popups.expect(step.dialog.clone());
+        let mut outcome = match page.act(step, slow_ms).await {
             Err(e) => {
                 // a target that is gone fails the step; anything else means we could not tell
                 let verdict = match e.downcast_ref::<Miss>() {
@@ -140,6 +148,7 @@ async fn run_steps(
                     verdict,
                     detail,
                     facts: vec![],
+                    popups: vec![],
                 }
             }
             Ok(settled) => {
@@ -147,7 +156,13 @@ async fn run_steps(
                     // nothing to check: the action itself succeeding is the step
                     (vec![], Verdict::Yes)
                 } else {
-                    await_facts(&mut page, step).await
+                    // a popup already failed the step: look once, do not wait for facts
+                    // that the dismissed popup has made impossible
+                    let wait = match popups.went_wrong() {
+                        true => Duration::ZERO,
+                        false => step.wait.unwrap_or(DEFAULT_WAIT),
+                    };
+                    await_facts(&mut page, &step.expect, wait).await
                 };
                 let detail = (!settled).then(|| "page was still changing after 5s".to_string());
                 StepOutcome {
@@ -156,9 +171,20 @@ async fn run_steps(
                     verdict,
                     detail,
                     facts,
+                    popups: vec![],
                 }
             }
         };
+        // a popup that went other than declared fails the step whatever the facts say
+        outcome.popups = popups.take();
+        if let Some(why) = judge(step.dialog.as_ref(), &outcome.popups) {
+            let why = redact(&why, &route.secrets);
+            outcome.verdict = Verdict::No;
+            outcome.detail = Some(match outcome.detail.take() {
+                Some(d) => format!("{why}; {d}"),
+                None => why,
+            });
+        }
         let stop = outcome.verdict != Verdict::Yes;
         out.push(outcome);
         if stop {
@@ -171,14 +197,18 @@ async fn run_steps(
 /// re-check a step's facts until they all hold or its wait runs out. a pass is
 /// only accepted if it still holds once the page has gone quiet again, so a value
 /// that was true for a moment (then replaced) does not count.
-async fn await_facts(page: &mut CdpPage, step: &Step) -> (Vec<FactResult>, Verdict) {
-    let deadline = Instant::now() + step.wait.unwrap_or(DEFAULT_WAIT);
+async fn await_facts(
+    page: &mut CdpPage,
+    expect: &[Fact],
+    wait: Duration,
+) -> (Vec<FactResult>, Verdict) {
+    let deadline = Instant::now() + wait;
     loop {
-        let (facts, verdict) = check::run(page, &step.expect).await;
+        let (facts, verdict) = check::run(page, expect).await;
         if verdict == Verdict::Yes {
             // settle errors are fine here: the re-check below decides
             let _ = page.settle().await;
-            let (again, confirmed) = check::run(page, &step.expect).await;
+            let (again, confirmed) = check::run(page, expect).await;
             if confirmed == Verdict::Yes {
                 return (again, confirmed);
             }

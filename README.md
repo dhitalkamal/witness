@@ -121,6 +121,22 @@ scrolls the target to the middle and looks again, and refuses the click
 target is missing, the message lists the same-role elements the page does have.
 Chrome always runs at 1280x900, visible or not, so a route sees one layout.
 
+Native popups (alert, confirm, prompt, leave-page warning) are answered by the
+step whose action opens them:
+
+    [[step]]
+    do = "click"
+    target = { role = "button", name = "Delete" }
+    dialog = { answer = "accept", message = "Delete Report.pdf?" }
+    expect = [{ text = "Deleted" }]
+
+`answer` is accept or dismiss; `message` (optional) must match exactly;
+`text` is typed into a prompt and may use inputs, secrets included. A popup the
+step did not declare, or one with a different message, is dismissed (never
+accepted) and fails the step with the popup's message as evidence; so does a
+declared popup that never appears. Popups shown while the start page loads
+count against step 1.
+
 Replay only ever acts in a throwaway Chrome it started itself, never in an
 attached one, and refuses any action while the page is on a host that is not in
 `allow_hosts`. No AI is involved: a route replays the same way every time.

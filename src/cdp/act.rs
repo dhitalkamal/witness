@@ -161,6 +161,12 @@ impl CdpPage {
         Ok(())
     }
 
+    /// load url in this tab and wait until it has settled
+    pub async fn navigate(&mut self, url: &str) -> Result<bool> {
+        let mut events = self.client.events();
+        self.goto(url, &mut events).await
+    }
+
     async fn goto(&mut self, url: &str, events: &mut broadcast::Receiver<Event>) -> Result<bool> {
         let nav = self.call("Page.navigate", json!({ "url": url })).await?;
         if let Some(err) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {

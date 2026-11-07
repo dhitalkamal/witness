@@ -9,6 +9,9 @@ use serde::Deserialize;
 
 use super::fact::{Fact, fact_from_toml};
 
+mod dialog;
+pub use dialog::{Answer, DialogPlan, Popup, decide, judge};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
     pub role: String,
@@ -33,6 +36,8 @@ pub struct Step {
     pub expect: Vec<Fact>,
     /// how long to keep re-checking expect facts; None means the default
     pub wait: Option<std::time::Duration>,
+    /// the popup this step's action opens, and how to answer it
+    pub dialog: Option<DialogPlan>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -83,6 +88,8 @@ struct RawStep {
     url: Option<String>,
     /// seconds to keep re-checking expect facts
     wait: Option<f64>,
+    /// parsed in to_step, so its errors name the step
+    dialog: Option<toml::Value>,
     #[serde(default)]
     expect: Vec<toml::Value>,
 }
@@ -242,11 +249,13 @@ fn to_step(s: RawStep) -> Result<Step> {
         }
         Some(w) => bail!("wait must be between 0 and {MAX_WAIT_SECS} seconds, got {w}"),
     };
+    let dialog = s.dialog.map(dialog::from_toml).transpose()?;
     Ok(Step {
         action,
         target,
         expect,
         wait,
+        dialog,
     })
 }
 
@@ -282,3 +291,6 @@ pub fn redact(s: &str, secrets: &[String]) -> String {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod tests_dialog;
