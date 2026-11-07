@@ -11,8 +11,8 @@ use super::fact::{Fact, fact_from_toml};
 
 mod dialog;
 mod hosts;
-pub use hosts::{host_allowed, host_of, redact};
 pub use dialog::{Answer, DialogPlan, Popup, decide, judge};
+pub use hosts::{host_allowed, host_of, redact};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Target {
