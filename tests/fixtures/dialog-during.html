@@ -1,0 +1,15 @@
+<!doctype html>
+<!-- keeps updating a clock, so witness is still waiting for quiet when an alert opens -->
+<html>
+<head><title>Busy popup</title></head>
+<body>
+<main>
+  <h1>Dashboard</h1>
+  <p id="clock"></p>
+</main>
+<script>
+  setInterval(() => { document.getElementById("clock").textContent = Date.now(); }, 100);
+  setTimeout(() => alert("Your session will expire soon"), 1500);
+</script>
+</body>
+</html>

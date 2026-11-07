@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- loads normally, then an alert pops up a moment later, like a session warning -->
+<html>
+<head><title>Late popup</title></head>
+<body>
+<main>
+  <h1>Dashboard</h1>
+</main>
+<script>
+  setTimeout(() => alert("Your session will expire soon"), 1000);
+</script>
+</body>
+</html>

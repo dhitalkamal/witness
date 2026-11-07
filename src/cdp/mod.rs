@@ -9,6 +9,7 @@ pub mod client;
 pub mod dialogs;
 pub mod launcher;
 pub mod page;
+pub mod popup;
 pub mod shape;
 mod show;
 pub mod target;
@@ -25,6 +26,7 @@ use tokio::process::{Child, Command};
 pub use page::CdpPage;
 
 use client::Client;
+use popup::{Blocked, PopupSentinel};
 
 #[derive(Debug, Clone, Default)]
 pub struct LaunchOptions {
@@ -155,15 +157,30 @@ impl Browser {
         let tabs = self.tabs().await?;
         let tab = attach::choose_tab(&tabs, filter)?;
         let session = self.session_for(&tab.id).await?;
-        let tree = self
-            .client
-            .call("Page.getFrameTree", json!({}), Some(&session))
-            .await?;
-        let frame_id = tree["frameTree"]["frame"]["id"]
-            .as_str()
-            .context("tab has no main frame")?
-            .to_string();
-        self.isolated_page(session, &frame_id).await
+        // enabling page events changes nothing in the tab. a tab frozen by a popup
+        // that opened before we attached never answers, and chrome does not
+        // report that popup to a new client, so a slow answer is all we can see
+        let popup = PopupSentinel::start(&self.client, &session);
+        let s = Some(session.as_str());
+        tokio::time::timeout(
+            popup::ANSWER_WITHIN,
+            self.client.call("Page.enable", json!({}), s),
+        )
+        .await
+        .map_err(|_| Blocked::unanswered())??;
+        let mut watch = popup.clone();
+        let read = async {
+            let tree = self.client.call("Page.getFrameTree", json!({}), s).await?;
+            let frame_id = tree["frameTree"]["frame"]["id"]
+                .as_str()
+                .context("tab has no main frame")?
+                .to_string();
+            self.isolated_page(session.clone(), &frame_id, popup).await
+        };
+        tokio::select! {
+            page = read => page,
+            blocked = watch.opened() => Err(blocked.into()),
+        }
     }
 
     async fn session_for(&self, target_id: &str) -> Result<String> {
@@ -182,7 +199,12 @@ impl Browser {
     }
 
     /// our own javascript world in the tab, out of reach of page scripts
-    async fn isolated_page(&self, session: String, frame_id: &str) -> Result<CdpPage> {
+    async fn isolated_page(
+        &self,
+        session: String,
+        frame_id: &str,
+        popup: PopupSentinel,
+    ) -> Result<CdpPage> {
         let world = self
             .client
             .call(
@@ -198,6 +220,7 @@ impl Browser {
             client: self.client.clone(),
             session,
             world,
+            popup,
         })
     }
 
@@ -216,27 +239,35 @@ impl Browser {
         let session = self.session_for(target_id).await?;
         let s = Some(session.as_str());
         c.call("Page.enable", json!({}), s).await?;
-
-        let mut events = c.events();
-        let nav = c.call("Page.navigate", json!({ "url": url }), s).await?;
-        if let Some(err) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
-            bail!("could not open {url}: {err}");
-        }
-        let frame_id = nav["frameId"].as_str().context("no frameId")?.to_string();
-        tokio::time::timeout(
-            LOAD_TIMEOUT,
-            client::wait_for(&mut events, "Page.loadEventFired", s),
-        )
-        .await
-        .with_context(|| {
-            format!(
-                "{url} did not finish loading within {}s",
-                LOAD_TIMEOUT.as_secs()
+        // listen before navigating: a popup while loading blocks the load event
+        let popup = PopupSentinel::start(c, &session);
+        let mut watch = popup.clone();
+        let load = async {
+            let mut events = c.events();
+            let nav = c.call("Page.navigate", json!({ "url": url }), s).await?;
+            if let Some(err) = nav["errorText"].as_str().filter(|e| !e.is_empty()) {
+                bail!("could not open {url}: {err}");
+            }
+            let frame_id = nav["frameId"].as_str().context("no frameId")?.to_string();
+            tokio::time::timeout(
+                LOAD_TIMEOUT,
+                client::wait_for(&mut events, "Page.loadEventFired", s),
             )
-        })?
-        .with_context(|| format!("could not confirm {url} finished loading"))?;
-        tokio::time::sleep(Duration::from_millis(settle_ms)).await;
-        self.isolated_page(session, &frame_id).await
+            .await
+            .with_context(|| {
+                format!(
+                    "{url} did not finish loading within {}s",
+                    LOAD_TIMEOUT.as_secs()
+                )
+            })?
+            .with_context(|| format!("could not confirm {url} finished loading"))?;
+            tokio::time::sleep(Duration::from_millis(settle_ms)).await;
+            self.isolated_page(session.clone(), &frame_id, popup).await
+        };
+        tokio::select! {
+            page = load => page,
+            blocked = watch.opened() => Err(blocked.into()),
+        }
     }
 
     /// close chrome; the temp profile is removed when self drops

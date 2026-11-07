@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
+use crate::cdp::popup::Blocked;
 use crate::cdp::{Browser, CdpPage};
 use crate::check::{self, FactResult, Page};
 use crate::domain::{Fact, Verdict};
@@ -30,59 +31,128 @@ pub struct Checked {
     /// Some(false): the page kept changing; None: settling could not be measured
     pub page_settled: Option<bool>,
     pub page_changed: bool,
+    /// a popup froze the tab; every fact is then unknown
+    pub popup: Option<String>,
 }
 
-/// check the opened page, release the browser, write the receipt.
-/// the browser is closed (owned) or detached (attached) on every path.
-pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> Result<Checked> {
-    let mut page = match opened {
-        Ok(p) => p,
-        Err(e) => {
-            browser.close().await;
-            return Err(e);
-        }
-    };
+/// what one look at the page found, before the receipt is written
+struct Looked {
+    results: Vec<FactResult>,
+    verdict: Verdict,
+    page_settled: Option<bool>,
+    settle_error: Option<String>,
+    url_before: Option<String>,
+    url_final: Option<String>,
+    dom_sha256: Option<String>,
+    popup: Option<String>,
+}
+
+/// every fact unknown, because a popup kept witness from reading the page
+fn blocked(facts: &[Fact], why: &Blocked) -> Looked {
+    let results = facts
+        .iter()
+        .map(|f| FactResult {
+            fact: f.clone(),
+            verdict: Verdict::Unknown,
+            evidence: None,
+            detail: Some(why.0.clone()),
+        })
+        .collect();
+    Looked {
+        results,
+        verdict: Verdict::Unknown,
+        page_settled: None,
+        settle_error: None,
+        url_before: None,
+        url_final: None,
+        dom_sha256: None,
+        popup: Some(why.0.clone()),
+    }
+}
+
+async fn look(page: &mut CdpPage, facts: &[Fact]) -> Looked {
     // a failed wait is recorded with its reason; the check still runs
     let (page_settled, settle_error) = match page.settle().await {
         Ok(settled) => (Some(settled), None),
         Err(e) => (None, Some(format!("{e:#}"))),
     };
     let url_before = page.url().await.ok();
-    let (results, verdict) = check::run(&mut page, run.facts).await;
-    let url_final = page.url().await.ok();
-    let dom_sha256 = page.dom_sha256().await.ok();
+    let (results, verdict) = check::run(page, facts).await;
+    Looked {
+        results,
+        verdict,
+        page_settled,
+        settle_error,
+        url_before,
+        url_final: page.url().await.ok(),
+        dom_sha256: page.dom_sha256().await.ok(),
+        popup: None,
+    }
+}
+
+/// check the opened page, release the browser, write the receipt.
+/// the browser is closed (owned) or detached (attached) on every path.
+pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> Result<Checked> {
+    // a popup freezes the tab: report unknown at once instead of letting
+    // every read wait out its timeout
+    let l = match opened {
+        Ok(mut page) => {
+            let mut popup = page.popups();
+            tokio::select! {
+                l = look(&mut page, run.facts) => l,
+                why = popup.opened() => blocked(run.facts, &why),
+            }
+        }
+        Err(e) => match e.downcast::<Blocked>() {
+            Ok(why) => blocked(run.facts, &why),
+            Err(e) => {
+                browser.close().await;
+                return Err(e);
+            }
+        },
+    };
     browser.close().await;
-    let (verdict, page_changed) =
-        guard_navigation(verdict, url_before.as_deref(), url_final.as_deref());
+    let (verdict, page_changed) = match l.popup {
+        // no urls were read; the popup already explains the unknown
+        Some(_) => (Verdict::Unknown, false),
+        None => guard_navigation(l.verdict, l.url_before.as_deref(), l.url_final.as_deref()),
+    };
 
     let receipt = Receipt {
         witness_version: env!("CARGO_PKG_VERSION"),
         mode: run.mode,
         facts_source: run.facts_source,
         url_requested: run.url_requested,
-        url_final,
-        dom_sha256,
-        page_settled,
-        settle_error,
+        url_final: l.url_final,
+        dom_sha256: l.dom_sha256,
+        page_settled: l.page_settled,
+        settle_error: l.settle_error,
         page_changed,
+        popup: l.popup.clone(),
         started_unix_ms: run.started_unix_ms,
         finished_unix_ms: now_ms(),
         verdict,
-        facts: results.clone(),
+        facts: l.results.clone(),
     };
     let path = receipt.write_to(run.receipts)?;
     Ok(Checked {
-        results,
+        results: l.results,
         verdict,
         receipt: path,
-        page_settled,
+        page_settled: l.page_settled,
         page_changed,
+        popup: l.popup,
     })
 }
 
 /// problems with the check itself that a reader must see next to the verdict
 pub fn warnings(c: &Checked) -> Vec<String> {
     let mut w = Vec::new();
+    if let Some(p) = &c.popup {
+        // settling and urls were never measured; one clear reason beats three vague ones
+        w.push(p.clone());
+        return w;
+    }
     match c.page_settled {
         Some(true) => {}
         Some(false) => {

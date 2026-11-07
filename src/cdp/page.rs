@@ -60,9 +60,16 @@ pub struct CdpPage {
     pub(super) client: Arc<Client>,
     pub(super) session: String,
     pub(super) world: i64,
+    /// notices popups, which freeze the tab; see popup.rs
+    pub(super) popup: super::popup::PopupSentinel,
 }
 
 impl CdpPage {
+    /// a handle that resolves when a popup opens in this tab
+    pub fn popups(&self) -> super::popup::PopupSentinel {
+        self.popup.clone()
+    }
+
     pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value> {
         self.client.call(method, params, Some(&self.session)).await
     }

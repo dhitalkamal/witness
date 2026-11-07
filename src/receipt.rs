@@ -28,6 +28,8 @@ pub struct Receipt {
     pub settle_error: Option<String>,
     /// the tab's url changed while facts were checked; the verdict is then unknown
     pub page_changed: bool,
+    /// a native popup froze the tab, so nothing could be read; see popup.rs
+    pub popup: Option<String>,
     pub started_unix_ms: u128,
     pub finished_unix_ms: u128,
     pub verdict: Verdict,
@@ -94,6 +96,7 @@ mod tests {
             page_settled: None,
             settle_error: None,
             page_changed: false,
+            popup: None,
             started_unix_ms: started,
             finished_unix_ms: started,
             verdict: Verdict::Yes,

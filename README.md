@@ -45,6 +45,12 @@ Before checking, witness waits until the page has stopped changing (300 ms of
 quiet, at most 5 s). If it never settles, or the tab moves to another url
 during the check, a warning is printed; a url change makes the verdict unknown.
 
+A native popup (alert, confirm, prompt) freezes the tab, so nothing can be read
+while it is open. Check never answers popups: every fact is unknown, with the
+popup's message when witness saw it open. A tab that was already frozen when
+witness attached does not report its popup, so after 5 s without an answer the
+check is unknown with a note that a popup may be open; the popup stays as it was.
+
 Exit codes: 0 every fact yes, 1 any fact no, 2 some unknown and none no,
 3 witness could not run (bad arguments, bad facts file, chrome or page failed).
 
