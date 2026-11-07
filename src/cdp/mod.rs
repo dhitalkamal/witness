@@ -10,6 +10,7 @@ pub mod launcher;
 pub mod page;
 pub mod shape;
 mod show;
+pub mod target;
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -72,12 +73,10 @@ impl Browser {
                 "--disable-background-networking",
                 "--mute-audio",
             ])
-            // invisible unless asked; a shown window gets a size people can follow
-            .arg(if opts.show {
-                "--window-size=1280,900"
-            } else {
-                "--headless=new"
-            })
+            // the same desktop size visible or not: layout (and what covers what)
+            // depends on it, so a route must see one page in both modes
+            .arg("--window-size=1280,900")
+            .args((!opts.show).then_some("--headless=new"))
             .arg(format!("--user-data-dir={}", profile.path().display()))
             .arg("about:blank")
             .stdout(Stdio::null())

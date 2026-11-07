@@ -104,6 +104,16 @@ the one closest to that text, and witness stops rather than guess when that is
 still not one element. The run stops at the first step that is not all yes and
 writes one receipt for the whole route, with every secret replaced by ***.
 
+After each action witness re-checks the step's facts every 250 ms until they
+all hold, then checks once more after the page goes quiet (so a value that was
+true only for a moment does not pass). A step waits up to 10 s by default;
+set `wait = 30` (seconds) on slow steps. Before a click, witness checks what
+is actually at that point on screen: if something covers the target, it
+scrolls the target to the middle and looks again, and refuses the click
+(unknown) if it is still covered, instead of clicking an ad by mistake. When a
+target is missing, the message lists the same-role elements the page does have.
+Chrome always runs at 1280x900, visible or not, so a route sees one layout.
+
 Replay only ever acts in a throwaway Chrome it started itself, never in an
 attached one, and refuses any action while the page is on a host that is not in
 `allow_hosts`. No AI is involved: a route replays the same way every time.

@@ -13,37 +13,8 @@ use tokio::sync::broadcast;
 use super::CdpPage;
 use super::client::{self, Event};
 use super::shape;
-use crate::domain::route::{Action, Step, Target};
-
-/// a target that did not resolve to exactly one element
-#[derive(Debug)]
-pub enum Miss {
-    None(String),
-    Many(usize, String),
-}
-
-impl std::fmt::Display for Miss {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Miss::None(what) => write!(f, "no {what} on the page"),
-            Miss::Many(n, what) => write!(
-                f,
-                "{n} matches for {what}, refusing to pick one; add near = \"...\""
-            ),
-        }
-    }
-}
-
-impl std::error::Error for Miss {}
-
-// levels from the element up to the closest ancestor whose text contains `near`
-const NEAR_DEPTH: &str = r#"function (near) {
-  let d = 0;
-  for (let el = this; el; el = el.parentElement, d++) {
-    if ((el.innerText || "").includes(near)) return d;
-  }
-  return -1;
-}"#;
+use super::target::Miss;
+use crate::domain::route::{Action, Step};
 
 // choose an <option> by its visible label and fire the events a person's choice would
 const SELECT: &str = r#"function (label) {
@@ -57,6 +28,20 @@ const SELECT: &str = r#"function (label) {
 
 const SELECT_ALL: &str =
     "function () { if (typeof this.select === 'function') this.select(); return true; }";
+
+// null when a click at (x, y) would land on the target (or inside it, or on the
+// shadow host that wraps it); otherwise a short description of what is on top
+const HIT_TEST: &str = r##"function (x, y) {
+  const hit = document.elementFromPoint(x, y);
+  if (!hit) return "nothing is at that point";
+  for (let n = this; n; n = n.parentNode || n.host) { if (n === hit) return null; }
+  if (this.contains(hit)) return null;
+  const text = (hit.innerText || "").trim().replace(/\s+/g, " ").slice(0, 40);
+  return hit.tagName.toLowerCase() + (hit.id ? "#" + hit.id : "") + (text ? " \"" + text + "\"" : "");
+}"##;
+
+const SCROLL_TO_CENTRE: &str =
+    "function () { this.scrollIntoView({ block: \"center\", inline: \"center\" }); return true; }";
 
 const LOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -84,65 +69,35 @@ impl CdpPage {
         self.after_action(&mut events).await
     }
 
-    /// the single element a target names, or Miss
-    pub async fn resolve(&self, t: &Target) -> Result<i64> {
-        let what = format!("{} {:?}", t.role, t.name);
-        let mut ids = Vec::new();
-        for node in self.matching(&t.role, &t.name).await? {
-            ids.push(
-                node["backendDOMNodeId"]
-                    .as_i64()
-                    .context("target has no dom node")?,
-            );
-        }
-        if let Some(near) = &t.near {
-            let mut depths = Vec::new();
-            for id in &ids {
-                let d = self.on_node(*id, NEAR_DEPTH, vec![json!(near)]).await?;
-                depths.push(d.as_i64().context("near check returned no number")?);
-            }
-            let best = depths.iter().copied().filter(|d| *d >= 0).min();
-            ids = match best {
-                Some(b) => ids
-                    .iter()
-                    .zip(&depths)
-                    .filter(|(_, d)| **d == b)
-                    .map(|(i, _)| *i)
-                    .collect(),
-                None => vec![],
-            };
-            let what = format!("{what} near {near:?}");
-            return pick(ids, what);
-        }
-        pick(ids, what)
-    }
-
-    async fn on_node(&self, backend: i64, function: &str, args: Vec<Value>) -> Result<Value> {
-        let obj = self
-            .call(
-                "DOM.resolveNode",
-                json!({ "backendNodeId": backend, "executionContextId": self.world }),
-            )
-            .await?;
-        let object_id = obj["object"]["objectId"]
-            .as_str()
-            .context("could not resolve the target")?;
-        let args: Vec<Value> = args.into_iter().map(|v| json!({ "value": v })).collect();
-        let res = self
-            .call(
-                "Runtime.callFunctionOn",
-                json!({ "functionDeclaration": function, "objectId": object_id, "arguments": args, "returnByValue": true }),
-            )
-            .await?;
-        shape::call_value(&res)
-    }
-
     async fn click(&self, node: i64) -> Result<()> {
         self.call(
             "DOM.scrollIntoViewIfNeeded",
             json!({ "backendNodeId": node }),
         )
         .await?;
+        let (mut x, mut y) = self.centre(node).await?;
+        // a lost click (an ad or banner on top) must stop the step, not pass silently.
+        // sticky headers and footers often cover an element scrolled just into view,
+        // so first do what a person would: bring it to the middle and look again.
+        if self.covering(node, x, y).await?.is_some() {
+            self.on_node(node, SCROLL_TO_CENTRE, vec![]).await?;
+            (x, y) = self.centre(node).await?;
+            if let Some(covering) = self.covering(node, x, y).await? {
+                return Err(Miss::Covered(covering).into());
+            }
+        }
+        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
+            self.call(
+                "Input.dispatchMouseEvent",
+                json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    /// centre of the element's first box, in viewport coordinates
+    async fn centre(&self, node: i64) -> Result<(f64, f64)> {
         let quads = self
             .call("DOM.getContentQuads", json!({ "backendNodeId": node }))
             .await?;
@@ -155,19 +110,18 @@ impl CdpPage {
         if q.len() != 8 {
             bail!("target has no visible box to click");
         }
-        // centre of the first box, clicked like a mouse would
-        let (x, y) = (
+        Ok((
             (q[0] + q[2] + q[4] + q[6]) / 4.0,
             (q[1] + q[3] + q[5] + q[7]) / 4.0,
-        );
-        for kind in ["mouseMoved", "mousePressed", "mouseReleased"] {
-            self.call(
-                "Input.dispatchMouseEvent",
-                json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
-            )
+        ))
+    }
+
+    /// what sits on top of the element at (x, y), if anything
+    async fn covering(&self, node: i64, x: f64, y: f64) -> Result<Option<String>> {
+        let hit = self
+            .on_node(node, HIT_TEST, vec![json!(x), json!(y)])
             .await?;
-        }
-        Ok(())
+        shape::text_or_null(&hit)
     }
 
     async fn type_text(&self, node: i64, text: &str) -> Result<()> {
@@ -275,13 +229,5 @@ impl CdpPage {
             .as_i64()
             .context("no isolated world")?;
         Ok(())
-    }
-}
-
-fn pick(ids: Vec<i64>, what: String) -> Result<i64> {
-    match ids.as_slice() {
-        [one] => Ok(*one),
-        [] => Err(Miss::None(what).into()),
-        many => Err(Miss::Many(many.len(), what).into()),
     }
 }

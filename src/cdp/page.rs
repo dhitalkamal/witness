@@ -88,7 +88,11 @@ impl CdpPage {
     }
 
     /// non-ignored accessibility nodes, optionally filtered by name and role
-    async fn ax_query(&self, name: Option<&str>, role: Option<&str>) -> Result<Vec<Value>> {
+    pub(super) async fn ax_query(
+        &self,
+        name: Option<&str>,
+        role: Option<&str>,
+    ) -> Result<Vec<Value>> {
         let mut params = json!({ "nodeId": self.root_node().await? });
         if let Some(n) = name {
             params["accessibleName"] = json!(n);

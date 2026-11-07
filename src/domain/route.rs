@@ -31,6 +31,8 @@ pub struct Step {
     pub action: Action,
     pub target: Option<Target>,
     pub expect: Vec<Fact>,
+    /// how long to keep re-checking expect facts; None means the default
+    pub wait: Option<std::time::Duration>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +81,8 @@ struct RawStep {
     option: Option<String>,
     key: Option<String>,
     url: Option<String>,
+    /// seconds to keep re-checking expect facts
+    wait: Option<f64>,
     #[serde(default)]
     expect: Vec<toml::Value>,
 }
@@ -90,6 +94,9 @@ struct RawTarget {
     name: String,
     near: Option<String>,
 }
+
+/// longest a step may wait for its facts; beyond this a route is probably wrong
+const MAX_WAIT_SECS: f64 = 600.0;
 
 pub fn parse_route(src: &str, inputs: &Inputs) -> Result<Route> {
     let mut doc: toml::Value = toml::from_str(src).context("route file is not valid toml")?;
@@ -228,10 +235,18 @@ fn to_step(s: RawStep) -> Result<Step> {
         .enumerate()
         .map(|(j, v)| fact_from_toml(v).map_err(|e| anyhow!("expect {}: {e:#}", j + 1)))
         .collect::<Result<Vec<_>>>()?;
+    let wait = match s.wait {
+        None => None,
+        Some(w) if (0.0..=MAX_WAIT_SECS).contains(&w) => {
+            Some(std::time::Duration::from_secs_f64(w))
+        }
+        Some(w) => bail!("wait must be between 0 and {MAX_WAIT_SECS} seconds, got {w}"),
+    };
     Ok(Step {
         action,
         target,
         expect,
+        wait,
     })
 }
 

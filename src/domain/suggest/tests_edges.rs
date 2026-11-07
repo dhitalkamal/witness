@@ -120,3 +120,27 @@ fn every_suggested_fact_carries_its_reason_right_above_it() {
         );
     }
 }
+
+#[test]
+fn invisible_and_non_ascii_characters_are_written_as_escapes() {
+    let snap = Snapshot {
+        url: "https://x.test/a".into(),
+        items: vec![
+            item("StaticText", "89\u{a0}comments", "", true),
+            item("StaticText", "caf\u{e9}", "", true),
+        ],
+    };
+    let toml = to_toml(&suggest(None, &snap));
+    assert!(toml.is_ascii(), "{toml}");
+    assert!(toml.contains("89\\u00A0comments"), "{toml}");
+    // the escape is only spelling: the fact still means the exact original text
+    let parsed = crate::domain::parse_facts(&toml).unwrap();
+    assert!(parsed.iter().any(|f| f.check
+        == Check::Text {
+            text: "89\u{a0}comments".into()
+        }));
+    assert!(parsed.iter().any(|f| f.check
+        == Check::Text {
+            text: "caf\u{e9}".into()
+        }));
+}

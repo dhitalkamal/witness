@@ -4,11 +4,16 @@
 //! allows, only in a chrome witness started, and never writes a secret down.
 
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+/// how long a step waits for its facts unless it sets `wait`
+const DEFAULT_WAIT: Duration = Duration::from_secs(10);
+const RECHECK_EVERY: Duration = Duration::from_millis(250);
 
 use anyhow::{Result, bail};
 use serde::Serialize;
 
-use crate::cdp::act::Miss;
+use crate::cdp::target::Miss;
 use crate::cdp::{Browser, CdpPage, LaunchOptions};
 use crate::check::{self, FactResult, Page};
 use crate::domain::Verdict;
@@ -142,7 +147,7 @@ async fn run_steps(
                     // nothing to check: the action itself succeeding is the step
                     (vec![], Verdict::Yes)
                 } else {
-                    check::run(&mut page, &step.expect).await
+                    await_facts(&mut page, step).await
                 };
                 let detail = (!settled).then(|| "page was still changing after 5s".to_string());
                 StepOutcome {
@@ -161,6 +166,28 @@ async fn run_steps(
         }
     }
     Ok((out, page.url().await.ok()))
+}
+
+/// re-check a step's facts until they all hold or its wait runs out. a pass is
+/// only accepted if it still holds once the page has gone quiet again, so a value
+/// that was true for a moment (then replaced) does not count.
+async fn await_facts(page: &mut CdpPage, step: &Step) -> (Vec<FactResult>, Verdict) {
+    let deadline = Instant::now() + step.wait.unwrap_or(DEFAULT_WAIT);
+    loop {
+        let (facts, verdict) = check::run(page, &step.expect).await;
+        if verdict == Verdict::Yes {
+            // settle errors are fine here: the re-check below decides
+            let _ = page.settle().await;
+            let (again, confirmed) = check::run(page, &step.expect).await;
+            if confirmed == Verdict::Yes {
+                return (again, confirmed);
+            }
+        }
+        if Instant::now() >= deadline {
+            return (facts, verdict);
+        }
+        tokio::time::sleep(RECHECK_EVERY).await;
+    }
 }
 
 /// refuse to act unless both the current page and a goto destination are allowed

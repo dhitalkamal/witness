@@ -190,8 +190,22 @@ fn url_path(url: &str) -> &str {
     tail.split(['?', '#']).next().unwrap_or("/")
 }
 
+/// a toml basic string in plain ascii: anything else (a non-breaking space, an
+/// accented letter, an icon glyph) is written as \uXXXX so nothing invisible or
+/// lookalike hides in a facts file. the value it parses back to is unchanged.
 fn quoted(s: &str) -> String {
-    toml::Value::String(s.to_string()).to_string()
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            ' '..='~' => out.push(c),
+            c if (c as u32) <= 0xFFFF => out.push_str(&format!("\\u{:04X}", c as u32)),
+            c => out.push_str(&format!("\\U{:08X}", c as u32)),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// suggestions as a facts file, one `# why` comment per fact

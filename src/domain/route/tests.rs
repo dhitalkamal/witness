@@ -238,3 +238,19 @@ fn redaction_hides_every_secret_occurrence() {
     // an empty secret must not turn every gap into ***
     assert_eq!(redact("abc", &["".to_string()]), "abc");
 }
+
+#[test]
+fn wait_is_parsed_in_seconds_and_bounded() {
+    let base = "name = \"r\"\nstart = \"https://shop.test/\"\nallow_hosts = [\"shop.test\"]\n[[step]]\ndo = \"press\"\nkey = \"Enter\"\n";
+    let r = parse_route(base, &Inputs::default()).unwrap();
+    assert_eq!(r.steps[0].wait, None);
+    let r = parse_route(&format!("{base}wait = 2.5\n"), &Inputs::default()).unwrap();
+    assert_eq!(
+        r.steps[0].wait,
+        Some(std::time::Duration::from_millis(2500))
+    );
+    for bad in ["wait = -1\n", "wait = 601\n"] {
+        let err = parse_route(&format!("{base}{bad}"), &Inputs::default()).unwrap_err();
+        assert!(format!("{err:#}").contains("wait"), "{bad}: {err:#}");
+    }
+}
