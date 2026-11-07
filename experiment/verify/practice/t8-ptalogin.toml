@@ -1,0 +1,18 @@
+name = "t8-ptalogin"
+start = "https://practicetestautomation.com/practice-test-login/"
+allow_hosts = ["practicetestautomation.com"]
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Username" }
+text = "student"
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Password" }
+text = "Password123"
+
+[[step]]
+do = "click"
+target = { role = "button", name = "Submit" }
+expect = [ { url = "logged-in-successfully" }, { text = "Logged In Successfully" } ]

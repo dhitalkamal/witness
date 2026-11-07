@@ -1,0 +1,7 @@
+name = "t1b"
+start = "https://the-internet.herokuapp.com/checkboxes"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "click"
+target = { role = "checkbox", name = "" }

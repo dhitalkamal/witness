@@ -1,0 +1,9 @@
+name = "t2-dropdown"
+start = "https://the-internet.herokuapp.com/dropdown"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "select"
+target = { role = "combobox", name = "Please select an option\nOption 1\nOption 2" }
+option = "Option 2"
+expect = [ { field = "Please select an option\nOption 1\nOption 2", value = "2" } ]
