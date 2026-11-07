@@ -1,0 +1,9 @@
+# independent facts for "the order really went through" on saucedemo
+[[fact]]
+url = "^https://www\\.saucedemo\\.com/checkout-complete\\.html"
+
+[[fact]]
+text = "Thank you for your order!"
+
+[[fact]]
+element = { role = "button", name = "Back Home" }
