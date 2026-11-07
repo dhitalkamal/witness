@@ -10,6 +10,17 @@ pub enum Verdict {
     Unknown,
 }
 
+impl std::fmt::Display for Verdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // pad() so width specs like {:<7} line up in the cli output
+        f.pad(match self {
+            Verdict::Yes => "yes",
+            Verdict::No => "no",
+            Verdict::Unknown => "unknown",
+        })
+    }
+}
+
 impl Verdict {
     /// apply a fact's `not` flag. unknown stays unknown: not knowing is not a pass.
     pub fn negated(self, negate: bool) -> Verdict {
@@ -76,6 +87,12 @@ mod tests {
     #[test]
     fn nothing_checked_is_not_a_pass() {
         assert_eq!(overall(&[]), Unknown);
+    }
+
+    #[test]
+    fn displays_lowercase_and_respects_width() {
+        assert_eq!(format!("{}", Unknown), "unknown");
+        assert_eq!(format!("{:<5}|", No), "no   |");
     }
 
     #[test]

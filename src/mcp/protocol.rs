@@ -24,9 +24,9 @@ pub async fn handle<T: Tools>(line: &str, tools: &T) -> Option<String> {
         Ok(v) => v,
         Err(e) => return Some(error(Value::Null, -32700, &format!("parse error: {e}"))),
     };
-    // no id: a notification, which never gets a reply
+    // no method: a reply from the client; no id: a notification. neither gets a reply
+    let method = msg.get("method")?.as_str().unwrap_or("");
     let id = msg.get("id")?.clone();
-    let method = msg["method"].as_str().unwrap_or("");
     let params = &msg["params"];
     let result = match method {
         "server/discover" => discover(),
@@ -139,6 +139,16 @@ mod tests {
         assert_eq!(r["result"]["serverInfo"]["name"], "witness");
         let r = reply(r#"{"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"1999-01-01"}}"#).await;
         assert_eq!(r["result"]["protocolVersion"], "2025-11-25");
+    }
+
+    #[tokio::test]
+    async fn replies_from_the_client_get_no_reply() {
+        // a client answering a server request: has an id but no method
+        assert!(
+            handle(r#"{"jsonrpc":"2.0","id":9,"result":{}}"#, &Fake)
+                .await
+                .is_none()
+        );
     }
 
     #[tokio::test]

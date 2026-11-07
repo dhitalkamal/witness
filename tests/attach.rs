@@ -151,5 +151,7 @@ async fn snapshot_reads_roles_names_values_and_main_region() {
         .items
         .iter()
         .find(|i| i.role == "StaticText" && i.name == "Save");
-    assert!(save.is_none_or(|i| i.in_control), "{save:?}");
+    // chrome reports the button label as text inside the button
+    let save = save.expect("the Save button label is in the tree");
+    assert!(save.in_control, "{save:?}");
 }

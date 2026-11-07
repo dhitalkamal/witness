@@ -27,6 +27,9 @@ pub struct Checked {
     pub results: Vec<FactResult>,
     pub verdict: Verdict,
     pub receipt: PathBuf,
+    /// Some(false): the page kept changing; None: settling could not be measured
+    pub page_settled: Option<bool>,
+    pub page_changed: bool,
 }
 
 /// check the opened page, release the browser, write the receipt.
@@ -39,12 +42,18 @@ pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> 
             return Err(e);
         }
     };
-    // None when the wait itself failed; the check still runs and the receipt says so
-    let page_settled = page.settle().await.ok();
+    // a failed wait is recorded with its reason; the check still runs
+    let (page_settled, settle_error) = match page.settle().await {
+        Ok(settled) => (Some(settled), None),
+        Err(e) => (None, Some(format!("{e:#}"))),
+    };
+    let url_before = page.url().await.ok();
     let (results, verdict) = check::run(&mut page, run.facts).await;
     let url_final = page.url().await.ok();
     let dom_sha256 = page.dom_sha256().await.ok();
     browser.close().await;
+    let (verdict, page_changed) =
+        guard_navigation(verdict, url_before.as_deref(), url_final.as_deref());
 
     let receipt = Receipt {
         witness_version: env!("CARGO_PKG_VERSION"),
@@ -54,6 +63,8 @@ pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> 
         url_final,
         dom_sha256,
         page_settled,
+        settle_error,
+        page_changed,
         started_unix_ms: run.started_unix_ms,
         finished_unix_ms: now_ms(),
         verdict,
@@ -64,5 +75,80 @@ pub async fn finish(browser: Browser, opened: Result<CdpPage>, run: Run<'_>) -> 
         results,
         verdict,
         receipt: path,
+        page_settled,
+        page_changed,
     })
+}
+
+/// problems with the check itself that a reader must see next to the verdict
+pub fn warnings(c: &Checked) -> Vec<String> {
+    let mut w = Vec::new();
+    match c.page_settled {
+        Some(true) => {}
+        Some(false) => {
+            w.push("page was still changing after 5s; verdicts describe a moving target".into())
+        }
+        None => w.push(
+            "could not measure whether the page settled; see settle_error in the receipt".into(),
+        ),
+    }
+    if c.page_changed {
+        w.push("the tab moved to another url during the check (or its url could not be read); verdict set to unknown".into());
+    }
+    w
+}
+
+/// the overall verdict, downgraded to unknown when the tab moved to another
+/// url while the facts were being checked: the answers would mix two pages
+pub fn guard_navigation(
+    verdict: Verdict,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> (Verdict, bool) {
+    match (before, after) {
+        (Some(b), Some(a)) if a == b => (verdict, false),
+        // a different url, or one we could not read, means we cannot vouch for one page
+        _ => (Verdict::Unknown, true),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_url_keeps_the_verdict() {
+        assert_eq!(
+            guard_navigation(Verdict::Yes, Some("a"), Some("a")),
+            (Verdict::Yes, false)
+        );
+        assert_eq!(
+            guard_navigation(Verdict::No, Some("a"), Some("a")),
+            (Verdict::No, false)
+        );
+    }
+
+    #[test]
+    fn a_moved_tab_makes_any_verdict_unknown() {
+        assert_eq!(
+            guard_navigation(Verdict::Yes, Some("a"), Some("b")),
+            (Verdict::Unknown, true)
+        );
+        assert_eq!(
+            guard_navigation(Verdict::No, Some("a"), Some("b")),
+            (Verdict::Unknown, true)
+        );
+    }
+
+    #[test]
+    fn an_unreadable_url_is_also_unknown() {
+        assert_eq!(
+            guard_navigation(Verdict::Yes, None, Some("a")),
+            (Verdict::Unknown, true)
+        );
+        assert_eq!(
+            guard_navigation(Verdict::Yes, Some("a"), None),
+            (Verdict::Unknown, true)
+        );
+    }
 }

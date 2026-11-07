@@ -24,6 +24,10 @@ pub struct Receipt {
     pub dom_sha256: Option<String>,
     /// false: the page was still changing when checked, so verdicts may describe a moving target
     pub page_settled: Option<bool>,
+    /// why settling could not be measured, when it failed outright
+    pub settle_error: Option<String>,
+    /// the tab's url changed while facts were checked; the verdict is then unknown
+    pub page_changed: bool,
     pub started_unix_ms: u128,
     pub finished_unix_ms: u128,
     pub verdict: Verdict,
@@ -46,8 +50,66 @@ impl Receipt {
             self.started_unix_ms,
             std::process::id()
         ));
-        std::fs::write(&path, serde_json::to_vec_pretty(self)?)
-            .with_context(|| format!("writing {}", path.display()))?;
-        Ok(path)
+        let body = serde_json::to_vec_pretty(self)?;
+        // create_new: two runs in the same millisecond get -1, -2, ... instead of
+        // one silently replacing the other's evidence
+        for n in 0..1000 {
+            let candidate = if n == 0 {
+                path.clone()
+            } else {
+                path.with_extension(format!("{n}.json"))
+            };
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(mut f) => {
+                    std::io::Write::write_all(&mut f, &body)
+                        .with_context(|| format!("writing {}", candidate.display()))?;
+                    return Ok(candidate);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => {
+                    return Err(e).with_context(|| format!("creating {}", candidate.display()));
+                }
+            }
+        }
+        anyhow::bail!(
+            "could not find a free receipt name next to {}",
+            path.display()
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn receipt(started: u128) -> Receipt {
+        Receipt {
+            witness_version: "test",
+            mode: "launch",
+            facts_source: "independent",
+            url_requested: None,
+            url_final: None,
+            dom_sha256: None,
+            page_settled: None,
+            settle_error: None,
+            page_changed: false,
+            started_unix_ms: started,
+            finished_unix_ms: started,
+            verdict: Verdict::Yes,
+            facts: vec![],
+        }
+    }
+
+    #[test]
+    fn receipts_started_in_the_same_millisecond_never_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = receipt(42).write_to(dir.path()).unwrap();
+        let b = receipt(42).write_to(dir.path()).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 }

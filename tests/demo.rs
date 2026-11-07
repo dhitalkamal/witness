@@ -84,3 +84,26 @@ async fn unreachable_page_fails_to_open() {
     // opening fails loudly instead of checking chrome's error page
     assert!(result.is_err(), "expected a navigation error");
 }
+
+#[tokio::test]
+async fn number_password_and_empty_fields_are_read_honestly() {
+    use Verdict::*;
+    let facts = r#"
+[[fact]]
+field = "Quantity"
+value = "5"
+[[fact]]
+field = "Password"
+value = "hunter2"
+[[fact]]
+field = "Note"
+value = ""
+[[fact]]
+field = "Password"
+value = "x"
+not = true
+"#;
+    let got = check(&fixture("fields.html", ""), facts).await;
+    // a hidden value can be neither confirmed nor denied, even under `not`
+    assert_eq!(got, vec![Yes, Unknown, Yes, Unknown]);
+}

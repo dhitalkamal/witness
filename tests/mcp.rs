@@ -99,6 +99,8 @@ async fn check_tool_reports_independent_and_self_written_facts() {
     let s = &r["structuredContent"];
     assert_eq!(s["verdict"], "no");
     assert_eq!(s["facts_source"], "independent");
+    assert_eq!(s["page_settled"], true);
+    assert_eq!(s["page_changed"], false);
     assert_eq!(s["facts"][1]["verdict"], "no");
     let receipt: Value =
         serde_json::from_str(&std::fs::read_to_string(s["receipt"].as_str().unwrap()).unwrap())
@@ -160,4 +162,18 @@ fn bad_arguments_are_tool_errors_the_agent_can_read() {
         assert_eq!(r["isError"], true, "{args} -> {r}");
         assert!(!r["content"][0]["text"].as_str().unwrap().is_empty());
     }
+}
+
+#[test]
+fn invalid_utf8_gets_an_error_reply_and_the_server_keeps_going() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut mcp = Mcp::start(&dir.path().join("receipts"));
+    mcp.stdin.write_all(&[0xff, 0xfe, b'\n']).unwrap();
+    mcp.stdin.flush().unwrap();
+    let mut line = String::new();
+    mcp.stdout.read_line(&mut line).unwrap();
+    let v: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(v["error"]["code"], -32700, "{line}");
+    let pong = mcp.request("ping", json!({}));
+    assert!(pong["result"].is_object());
 }

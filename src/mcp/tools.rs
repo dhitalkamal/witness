@@ -77,7 +77,7 @@ impl CheckTool {
         };
         let checked = run::finish(browser, opened, run).await?;
 
-        let verdict = format!("{:?}", checked.verdict).to_lowercase();
+        let verdict = checked.verdict.to_string();
         let mut text = format!("verdict: {verdict} ({source}: {origin})\n");
         for r in &checked.results {
             let not = if r.fact.negate { "not " } else { "" };
@@ -88,8 +88,11 @@ impl CheckTool {
                 .map(|d| format!(" ({d})"))
                 .unwrap_or_default();
             // lowercase the verdict word only; fact values keep their case
-            let v = format!("{:?}", r.verdict).to_lowercase();
+            let v = r.verdict;
             text.push_str(&format!("{v} {not}{what}{why}\n"));
+        }
+        for w in run::warnings(&checked) {
+            text.push_str(&format!("warning: {w}\n"));
         }
         text.push_str(&format!("receipt: {}", checked.receipt.display()));
         Ok(json!({
@@ -100,6 +103,8 @@ impl CheckTool {
                 "facts_source": source,
                 "facts": checked.results,
                 "receipt": checked.receipt,
+                "page_settled": checked.page_settled,
+                "page_changed": checked.page_changed,
             },
             "isError": false,
         }))

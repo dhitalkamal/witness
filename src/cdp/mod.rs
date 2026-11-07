@@ -7,6 +7,7 @@ pub mod attach;
 pub mod client;
 pub mod launcher;
 pub mod page;
+pub mod shape;
 
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -209,20 +210,18 @@ impl Browser {
             bail!("could not open {url}: {err}");
         }
         let frame_id = nav["frameId"].as_str().context("no frameId")?.to_string();
-        tokio::time::timeout(LOAD_TIMEOUT, async {
-            while let Ok(ev) = events.recv().await {
-                if ev.method == "Page.loadEventFired" && ev.session.as_deref() == s {
-                    return;
-                }
-            }
-        })
+        tokio::time::timeout(
+            LOAD_TIMEOUT,
+            client::wait_for(&mut events, "Page.loadEventFired", s),
+        )
         .await
         .with_context(|| {
             format!(
                 "{url} did not finish loading within {}s",
                 LOAD_TIMEOUT.as_secs()
             )
-        })?;
+        })?
+        .with_context(|| format!("could not confirm {url} finished loading"))?;
         tokio::time::sleep(Duration::from_millis(settle_ms)).await;
         self.isolated_page(session, &frame_id).await
     }

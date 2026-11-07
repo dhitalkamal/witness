@@ -3,17 +3,17 @@
 //! exit codes: 0 every fact yes, 1 any fact no, 2 unknowns but no no,
 //! 3 witness itself could not run (bad args, bad facts file, chrome or page
 //! failed to open). 3 is kept apart from 2 so a broken setup never reads as
-//! "could not tell".
+//! "could not tell". snapshot, suggest and mcp exit 0 on success.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 use witness::cdp::{Browser, LaunchOptions};
 use witness::domain::suggest::{Snapshot, suggest, to_toml};
-use witness::domain::{Verdict, exit_code, parse_facts};
+use witness::domain::{exit_code, parse_facts};
 use witness::mcp::{self, tools::CheckTool};
 use witness::receipt::now_ms;
 use witness::run::{self, INDEPENDENT, Run};
@@ -34,32 +34,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Cmd {
     /// check a facts file against a page
-    Check {
-        /// toml file with [[fact]] entries
-        facts: PathBuf,
-        /// page to open in a fresh throwaway chrome
-        #[arg(long, conflicts_with = "cdp", required_unless_present = "cdp")]
-        url: Option<String>,
-        /// read-only check of a tab in a chrome that is already running
-        /// (http://127.0.0.1:PORT or its ws:// browser url; loopback only)
-        #[arg(long)]
-        cdp: Option<String>,
-        /// with --cdp: part of the url of the tab to check
-        #[arg(long, requires = "cdp")]
-        tab: Option<String>,
-        /// chrome binary (default: WITNESS_CHROME, then known locations)
-        #[arg(long)]
-        chrome: Option<PathBuf>,
-        /// extra wait after the load event, for late scripts
-        #[arg(long, default_value_t = 500)]
-        settle_ms: u64,
-        /// where receipts go
-        #[arg(long, default_value = ".witness/receipts")]
-        receipts: PathBuf,
-        /// log devtools protocol traffic to stderr
-        #[arg(short, long)]
-        verbose: bool,
-    },
+    Check(CheckArgs),
     /// save what a tab shows to assistive tech, to compare against later with suggest --since
     Snapshot {
         /// chrome to read from (http://127.0.0.1:PORT; loopback only)
@@ -95,6 +70,34 @@ enum Cmd {
     },
 }
 
+#[derive(Args)]
+struct CheckArgs {
+    /// toml file with [[fact]] entries
+    facts: PathBuf,
+    /// page to open in a fresh throwaway chrome
+    #[arg(long, conflicts_with = "cdp", required_unless_present = "cdp")]
+    url: Option<String>,
+    /// read-only check of a tab in a chrome that is already running
+    /// (http://127.0.0.1:PORT or its ws:// browser url; loopback only)
+    #[arg(long)]
+    cdp: Option<String>,
+    /// with --cdp: part of the url of the tab to check
+    #[arg(long, requires = "cdp")]
+    tab: Option<String>,
+    /// chrome binary (default: WITNESS_CHROME, then known locations)
+    #[arg(long)]
+    chrome: Option<PathBuf>,
+    /// extra wait after the load event, for late scripts
+    #[arg(long, default_value_t = 500)]
+    settle_ms: u64,
+    /// where receipts go
+    #[arg(long, default_value = ".witness/receipts")]
+    receipts: PathBuf,
+    /// log devtools protocol traffic to stderr
+    #[arg(short, long)]
+    verbose: bool,
+}
+
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
         Ok(c) => c,
@@ -109,8 +112,18 @@ fn main() -> ExitCode {
         }
     };
     let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
-    match rt.block_on(run(cli)) {
-        Ok(v) => ExitCode::from(exit_code(v) as u8),
+    let outcome = rt.block_on(async {
+        match cli.cmd {
+            Cmd::Check(args) => cmd_check(args).await,
+            Cmd::Snapshot { cdp, tab, out } => cmd_snapshot(&cdp, tab.as_deref(), &out).await,
+            Cmd::Suggest { cdp, tab, since } => cmd_suggest(&cdp, tab.as_deref(), since).await,
+            Cmd::Mcp { receipts, verbose } => mcp::serve(CheckTool { receipts, verbose })
+                .await
+                .map(|()| 0),
+        }
+    });
+    match outcome {
+        Ok(code) => ExitCode::from(code),
         Err(e) => {
             eprintln!("witness: {e:#}");
             ExitCode::from(TOOL_ERROR)
@@ -118,78 +131,38 @@ fn main() -> ExitCode {
     }
 }
 
-async fn run(cli: Cli) -> Result<Verdict> {
-    let (facts, url, cdp, tab, chrome, settle_ms, receipts, verbose) = match cli.cmd {
-        Cmd::Snapshot { cdp, tab, out } => {
-            let snap = read_snapshot(&cdp, tab.as_deref()).await?;
-            // create_new: refuse to replace an existing file, snapshots hold page text
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&out)
-                .with_context(|| {
-                    format!("{} already exists or cannot be created", out.display())
-                })?;
-            std::io::Write::write_all(&mut file, serde_json::to_string_pretty(&snap)?.as_bytes())?;
-            eprintln!("snapshot of {} -> {}", snap.url, out.display());
-            return Ok(Verdict::Yes);
-        }
-        Cmd::Suggest { cdp, tab, since } => {
-            let before: Option<Snapshot> = match since {
-                Some(p) => {
-                    let text = std::fs::read_to_string(&p)
-                        .with_context(|| format!("reading {}", p.display()))?;
-                    Some(serde_json::from_str(&text).context("--since is not a witness snapshot")?)
-                }
-                None => None,
-            };
-            let after = read_snapshot(&cdp, tab.as_deref()).await?;
-            print!("{}", to_toml(&suggest(before.as_ref(), &after)));
-            return Ok(Verdict::Yes);
-        }
-        Cmd::Mcp { receipts, verbose } => {
-            mcp::serve(CheckTool { receipts, verbose }).await?;
-            // stdin closed: a clean shutdown, exit 0
-            return Ok(Verdict::Yes);
-        }
-        Cmd::Check {
-            facts,
-            url,
-            cdp,
-            tab,
-            chrome,
-            settle_ms,
-            receipts,
-            verbose,
-        } => (facts, url, cdp, tab, chrome, settle_ms, receipts, verbose),
-    };
-    let src =
-        std::fs::read_to_string(&facts).with_context(|| format!("reading {}", facts.display()))?;
+async fn cmd_check(a: CheckArgs) -> Result<u8> {
+    let src = std::fs::read_to_string(&a.facts)
+        .with_context(|| format!("reading {}", a.facts.display()))?;
     // parse before launching chrome so a typo fails fast
     let facts = parse_facts(&src)?;
     let started = now_ms();
 
     // clap guarantees exactly one of --url and --cdp
-    let (browser, opened, mode) = match (&url, &cdp) {
+    let (browser, opened, mode) = match (&a.url, &a.cdp) {
         (Some(url), _) => {
-            let b = Browser::launch(LaunchOptions { chrome, verbose }).await?;
-            let p = b.open(url, settle_ms).await;
+            let b = Browser::launch(LaunchOptions {
+                chrome: a.chrome,
+                verbose: a.verbose,
+            })
+            .await?;
+            let p = b.open(url, a.settle_ms).await;
             (b, p, "launch")
         }
         (None, Some(addr)) => {
-            let b = Browser::attach(addr, verbose).await?;
-            let p = b.inspect(tab.as_deref()).await;
+            let b = Browser::attach(addr, a.verbose).await?;
+            let p = b.inspect(a.tab.as_deref()).await;
             (b, p, "attach")
         }
         (None, None) => unreachable!("clap requires --url or --cdp"),
     };
     let run = Run {
         mode,
-        url_requested: url,
+        url_requested: a.url,
         facts: &facts,
         // a facts file given on the command line comes from the person running witness
         facts_source: INDEPENDENT,
-        receipts: &receipts,
+        receipts: &a.receipts,
         started_unix_ms: started,
     };
     let checked = run::finish(browser, opened, run).await?;
@@ -202,17 +175,40 @@ async fn run(cli: Cli) -> Result<Verdict> {
             .as_deref()
             .map(|d| format!("  ({d})"))
             .unwrap_or_default();
-        eprintln!(
-            "{:<7} {not}{what}{why}",
-            format!("{:?}", r.verdict).to_lowercase()
-        );
+        eprintln!("{:<7} {not}{what}{why}", r.verdict);
     }
-    eprintln!(
-        "{} -> {}",
-        format!("{:?}", checked.verdict).to_lowercase(),
-        checked.receipt.display()
-    );
-    Ok(checked.verdict)
+    for w in run::warnings(&checked) {
+        eprintln!("warning: {w}");
+    }
+    eprintln!("{} -> {}", checked.verdict, checked.receipt.display());
+    Ok(exit_code(checked.verdict) as u8)
+}
+
+async fn cmd_snapshot(cdp: &str, tab: Option<&str>, out: &PathBuf) -> Result<u8> {
+    let snap = read_snapshot(cdp, tab).await?;
+    // create_new: refuse to replace an existing file, snapshots hold page text
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .with_context(|| format!("{} already exists or cannot be created", out.display()))?;
+    std::io::Write::write_all(&mut file, serde_json::to_string_pretty(&snap)?.as_bytes())?;
+    eprintln!("snapshot of {} -> {}", snap.url, out.display());
+    Ok(0)
+}
+
+async fn cmd_suggest(cdp: &str, tab: Option<&str>, since: Option<PathBuf>) -> Result<u8> {
+    let before: Option<Snapshot> = match since {
+        Some(p) => {
+            let text =
+                std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
+            Some(serde_json::from_str(&text).context("--since is not a witness snapshot")?)
+        }
+        None => None,
+    };
+    let after = read_snapshot(cdp, tab).await?;
+    print!("{}", to_toml(&suggest(before.as_ref(), &after)));
+    Ok(0)
 }
 
 /// attach read-only, wait for the page to settle, read its accessibility tree

@@ -7,11 +7,12 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::client::Client;
+use super::shape;
 use crate::check::{Lookup, Page};
 use crate::domain::suggest::{AxItem, FIELD_ROLES, Snapshot};
 
@@ -76,13 +77,7 @@ impl CdpPage {
                         "arguments": args, "returnByValue": true }),
             )
             .await?;
-        if let Some(ex) = res.get("exceptionDetails") {
-            bail!(
-                "page script failed: {}",
-                ex.get("text").and_then(Value::as_str).unwrap_or("unknown")
-            );
-        }
-        Ok(res["result"].get("value").cloned().unwrap_or(Value::Null))
+        shape::call_value(&res)
     }
 
     async fn root_node(&self) -> Result<i64> {
@@ -102,11 +97,7 @@ impl CdpPage {
             params["role"] = json!(r);
         }
         let res = self.call("Accessibility.queryAXTree", params).await?;
-        let nodes = res["nodes"].as_array().cloned().unwrap_or_default();
-        Ok(nodes
-            .into_iter()
-            .filter(|n| !n["ignored"].as_bool().unwrap_or(false))
-            .collect())
+        shape::ax_nodes(&res)
     }
 
     /// visible text of the dom node behind an accessibility node, read in our world
@@ -129,7 +120,8 @@ impl CdpPage {
                 json!({ "functionDeclaration": INNER_TEXT, "objectId": object_id, "returnByValue": true }),
             )
             .await?;
-        Ok(res["result"]["value"].as_str().unwrap_or("").to_string())
+        shape::text_or_null(&shape::call_value(&res)?)?
+            .context("element text came back empty-handed")
     }
 
     /// wait until the dom has been quiet for a moment; false if it never went quiet
@@ -142,13 +134,14 @@ impl CdpPage {
                         "awaitPromise": true, "returnByValue": true }),
             )
             .await?;
-        Ok(res["result"]["value"].as_bool().unwrap_or(false))
+        // a script error is not the same as "never went quiet"; report it as an error
+        shape::boolean(&shape::call_value(&res)?)
     }
 
     /// what the page shows to assistive tech, flattened, for suggesting facts
     pub async fn snapshot(&mut self) -> Result<Snapshot> {
         let tree = self.call("Accessibility.getFullAXTree", json!({})).await?;
-        let nodes = tree["nodes"].as_array().cloned().unwrap_or_default();
+        let nodes = shape::ax_nodes(&tree)?;
         // parent links, to tell what sits inside the main landmark
         let parent: HashMap<String, (String, String)> = nodes
             .iter()
@@ -181,7 +174,6 @@ impl CdpPage {
             |id: &str| has_ancestor(id, &|r| r == "button" || FIELD_ROLES.contains(&r));
         let items = nodes
             .iter()
-            .filter(|n| !n["ignored"].as_bool().unwrap_or(false))
             // inline text boxes repeat their StaticText parent word for word
             .filter(|n| {
                 ax_str(n, "role") != "InlineTextBox" && !ax_str(n, "name").trim().is_empty()
@@ -189,7 +181,9 @@ impl CdpPage {
             .map(|n| AxItem {
                 role: ax_str(n, "role"),
                 name: ax_str(n, "name").trim().to_string(),
-                value: ax_str(n, "value"),
+                // unreadable (e.g. masked password) becomes empty, and empty
+                // fields are never suggested; this feeds suggestions, not verdicts
+                value: shape::field_value(n).unwrap_or_default(),
                 in_main: in_main(n["nodeId"].as_str().unwrap_or("")),
                 in_control: in_control(n["nodeId"].as_str().unwrap_or("")),
             })
@@ -230,11 +224,7 @@ impl Page for CdpPage {
     }
 
     async fn find_text(&mut self, text: &str) -> Result<Option<String>> {
-        Ok(self
-            .in_world(FIND_TEXT, vec![json!(text)])
-            .await?
-            .as_str()
-            .map(String::from))
+        shape::text_or_null(&self.in_world(FIND_TEXT, vec![json!(text)]).await?)
     }
 
     async fn field_value(&mut self, name: &str) -> Result<Lookup> {
@@ -246,7 +236,7 @@ impl Page for CdpPage {
             .collect();
         Ok(match fields.as_slice() {
             [] => Lookup::None,
-            [one] => Lookup::One(ax_str(one, "value")),
+            [one] => Lookup::One(shape::field_value(one)?),
             many => Lookup::Many(many.len()),
         })
     }
