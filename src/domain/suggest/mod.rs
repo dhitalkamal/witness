@@ -7,6 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use super::fact::{Check, Fact};
 
+mod filters;
+use filters::{carries_state, changes_by_itself, same_words, shown_on, volatile};
+
 /// roles that hold a user-entered value
 pub const FIELD_ROLES: &[&str] = &["textbox", "searchbox", "combobox", "spinbutton"];
 const STATE_ROLES: &[&str] = &["button", "link", "status", "alert"];
@@ -42,7 +45,15 @@ pub struct Suggestion {
 
 /// order: url, fields, state-carrying elements, main text. within each group,
 /// what is new since `before` comes first. capped so a person can review it.
-pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
+pub fn suggest(
+    before: Option<&Snapshot>,
+    after: &Snapshot,
+    unlike: Option<&Snapshot>,
+) -> Vec<Suggestion> {
+    // a page with no main landmark at all: treat everything as content rather
+    // than suggesting nothing
+    let has_main = after.items.iter().any(|i| i.in_main);
+    let content = |it: &AxItem| it.in_main || !has_main;
     let existed = |it: &AxItem| {
         before.is_some_and(|b| {
             b.items
@@ -50,8 +61,12 @@ pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
                 .any(|o| o.role == it.role && o.name == it.name && o.value == it.value)
         })
     };
-    let usable =
-        |it: &&AxItem| !it.name.trim().is_empty() && !volatile(&it.name) && !volatile(&it.value);
+    let usable = |it: &&AxItem| {
+        !it.name.trim().is_empty()
+            && !volatile(&it.name)
+            && !volatile(&it.value)
+            && !changes_by_itself(&it.name)
+    };
     let mut out = vec![Suggestion {
         fact: fact(Check::Url {
             pattern: url_pattern(&after.url),
@@ -80,7 +95,7 @@ pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
                 },
                 why,
             )
-        } else if it.role == "heading"
+        } else if (it.role == "heading" && content(it))
             || (STATE_ROLES.contains(&it.role.as_str()) && carries_state(it))
         {
             let why = if new {
@@ -97,7 +112,7 @@ pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
                 why,
             )
         } else if it.role == "StaticText"
-            && it.in_main
+            && content(it)
             // suggest only what the text check can see: typed values and button
             // labels are not rendered page text (field facts cover typed values)
             && !it.in_control
@@ -130,7 +145,9 @@ pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
         let dup = out
             .iter()
             .any(|o| o.fact.check == s.fact.check || same_words(&o.fact.check, &s.fact.check));
-        if !dup && out.len() < MAX_SUGGESTIONS {
+        // also true on the other page: does not tell this page apart, drop it
+        let generic = unlike.is_some_and(|other| shown_on(other, &s.fact.check));
+        if !dup && !generic && out.len() < MAX_SUGGESTIONS {
             out.push(s);
         }
     }
@@ -144,27 +161,6 @@ fn fact(check: Check) -> Fact {
     }
 }
 
-/// a digit in a button or link name usually means a count or total ("Cart, 1 items")
-fn carries_state(it: &AxItem) -> bool {
-    matches!(it.role.as_str(), "status" | "alert") || it.name.chars().any(|c| c.is_ascii_digit())
-}
-
-/// six or more digits in a row: order numbers, ids, timestamps, which differ every run
-fn volatile(s: &str) -> bool {
-    s.split(|c: char| !c.is_ascii_digit())
-        .any(|run| run.len() >= 6)
-}
-
-/// a text fact repeating an element's name adds nothing
-fn same_words(a: &Check, b: &Check) -> bool {
-    let words = |c: &Check| match c {
-        Check::Element { name, .. } => Some(name.clone()),
-        Check::Text { text } => Some(text.clone()),
-        _ => None,
-    };
-    matches!((words(a), words(b)), (Some(x), Some(y)) if x == y)
-}
-
 /// whole-url regex: any scheme and host, this exact path, then any query or
 /// fragment (those change between runs). anchored at both ends so a page with
 /// the same tail under another path does not match.
@@ -176,7 +172,25 @@ fn url_pattern(url: &str) -> String {
     } else {
         regex::escape(path)
     };
-    format!(r"^[a-z][a-z0-9+.\-]*://[^/?#]*{path}([?#].*)?$")
+    // pinned to this host (any port); http and https both count as the same site
+    let (scheme, rest) = url.split_once("://").unwrap_or(("https", url));
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("");
+    let scheme = if scheme.eq_ignore_ascii_case("file") {
+        "file"
+    } else {
+        "https?"
+    };
+    format!(
+        r"^{scheme}://{}(:\d+)?{path}([?#].*)?$",
+        regex::escape(host)
+    )
 }
 
 fn url_path(url: &str) -> &str {
@@ -234,3 +248,5 @@ pub fn to_toml(suggestions: &[Suggestion]) -> String {
 mod tests;
 #[cfg(test)]
 mod tests_edges;
+#[cfg(test)]
+mod tests_quality;

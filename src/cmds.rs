@@ -87,18 +87,24 @@ pub(crate) async fn cmd_suggest(
     cdp: &str,
     tab: Option<&str>,
     since: Option<PathBuf>,
+    unlike: Option<PathBuf>,
 ) -> Result<u8> {
-    let before: Option<Snapshot> = match since {
-        Some(p) => {
-            let text =
-                std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-            Some(serde_json::from_str(&text).context("--since is not a witness snapshot")?)
-        }
-        None => None,
-    };
+    let before = since.as_deref().map(load_snapshot).transpose()?;
+    let unlike = unlike.as_deref().map(load_snapshot).transpose()?;
     let after = read_snapshot(cdp, tab).await?;
-    print!("{}", to_toml(&suggest(before.as_ref(), &after)));
+    print!(
+        "{}",
+        to_toml(&suggest(before.as_ref(), &after, unlike.as_ref()))
+    );
     Ok(0)
+}
+
+/// a snapshot file written by `witness snapshot`
+fn load_snapshot(path: &std::path::Path) -> Result<Snapshot> {
+    let text =
+        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+    serde_json::from_str(&text)
+        .with_context(|| format!("{} is not a witness snapshot", path.display()))
 }
 
 /// attach read-only, wait for the page to settle, read its accessibility tree

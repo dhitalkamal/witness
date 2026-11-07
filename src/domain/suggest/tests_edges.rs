@@ -6,7 +6,7 @@ use crate::domain::Check;
 
 #[test]
 fn url_fact_is_anchored_to_the_whole_url() {
-    let s = suggest(None, &cart());
+    let s = suggest(None, &cart(), None);
     let Check::Url { pattern } = &s[0].fact.check else {
         panic!("url first")
     };
@@ -17,7 +17,7 @@ fn url_fact_is_anchored_to_the_whole_url() {
         url: "https://shop.test?tab=1".into(),
         items: vec![],
     };
-    let s = suggest(None, &root);
+    let s = suggest(None, &root, None);
     let Check::Url { pattern } = &s[0].fact.check else {
         panic!("url first")
     };
@@ -30,7 +30,7 @@ fn url_fact_is_anchored_to_the_whole_url() {
 fn without_since_nothing_claims_to_have_changed() {
     let mut snap = inventory();
     snap.items[1].value = "Price (low to high)".into();
-    for s in suggest(None, &snap) {
+    for s in suggest(None, &snap, None) {
         assert!(
             !s.why.contains("changed") && !s.why.contains("new") && !s.why.contains("appeared"),
             "{}",
@@ -51,7 +51,7 @@ fn new_items_come_before_old_ones_for_elements_and_text() {
     let mut after = before.clone();
     after.items.push(item("heading", "New heading", "", true));
     after.items.push(item("StaticText", "New text", "", true));
-    let c = checks(&suggest(Some(&before), &after));
+    let c = checks(&suggest(Some(&before), &after, None));
     let pos = |c2: Check| c.iter().position(|x| *x == c2).unwrap();
     assert!(
         pos(Check::Element {
@@ -83,7 +83,7 @@ fn volatile_and_long_text_limits() {
             item("status", "Saved", "", false),
         ],
     };
-    let c = checks(&suggest(None, &snap));
+    let c = checks(&suggest(None, &snap, None));
     assert!(
         c.contains(&Check::Text {
             text: "Ref 12345".into()
@@ -111,7 +111,7 @@ fn volatile_and_long_text_limits() {
 
 #[test]
 fn every_suggested_fact_carries_its_reason_right_above_it() {
-    let toml = to_toml(&suggest(Some(&inventory()), &cart()));
+    let toml = to_toml(&suggest(Some(&inventory()), &cart(), None));
     let lines: Vec<&str> = toml.lines().collect();
     for (i, _) in lines.iter().enumerate().filter(|(_, l)| **l == "[[fact]]") {
         assert!(
@@ -126,18 +126,18 @@ fn invisible_and_non_ascii_characters_are_written_as_escapes() {
     let snap = Snapshot {
         url: "https://x.test/a".into(),
         items: vec![
-            item("StaticText", "89\u{a0}comments", "", true),
+            item("StaticText", "Ships\u{a0}today", "", true),
             item("StaticText", "caf\u{e9}", "", true),
         ],
     };
-    let toml = to_toml(&suggest(None, &snap));
+    let toml = to_toml(&suggest(None, &snap, None));
     assert!(toml.is_ascii(), "{toml}");
-    assert!(toml.contains("89\\u00A0comments"), "{toml}");
+    assert!(toml.contains("Ships\\u00A0today"), "{toml}");
     // the escape is only spelling: the fact still means the exact original text
     let parsed = crate::domain::parse_facts(&toml).unwrap();
     assert!(parsed.iter().any(|f| f.check
         == Check::Text {
-            text: "89\u{a0}comments".into()
+            text: "Ships\u{a0}today".into()
         }));
     assert!(parsed.iter().any(|f| f.check
         == Check::Text {

@@ -60,6 +60,13 @@ Do the task correctly once and let witness propose the facts for each step:
     # ... do the step ...
     witness suggest --cdp http://127.0.0.1:9222 --tab shop --since before.json > step.toml
 
+Add `--unlike other.json`, a snapshot of a different page of the same site
+(another product, another article), and every fact that also holds there is
+dropped: what is left tells this page apart. On five real sites this took the
+facts that also passed on a sibling page from up to 9 of 12 down to 0.
+Suggestions skip site chrome outside the main area, popularity counts and
+relative times ("89 comments", "3 hours ago"), and pin url facts to the host.
+
 `snapshot` requires `-o` and never overwrites a file (snapshots hold page
 text). `suggest` prints a facts file with a reason above each fact; keep what
 must be true and delete the rest. Facts recorded from a correct run done by

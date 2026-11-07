@@ -59,6 +59,9 @@ enum Cmd {
         /// snapshot taken before the step; what changed since is suggested first
         #[arg(long)]
         since: Option<PathBuf>,
+        /// snapshot of a different page of the same site; facts that also hold there are dropped
+        #[arg(long)]
+        unlike: Option<PathBuf>,
     },
     /// replay a route in a fresh chrome, checking its facts after every step
     Run(RunArgs),
@@ -147,9 +150,12 @@ fn main() -> ExitCode {
             Cmd::Check(args) => cmd_check(args).await,
             Cmd::Run(args) => cmds::cmd_run(args).await,
             Cmd::Snapshot { cdp, tab, out } => cmds::cmd_snapshot(&cdp, tab.as_deref(), &out).await,
-            Cmd::Suggest { cdp, tab, since } => {
-                cmds::cmd_suggest(&cdp, tab.as_deref(), since).await
-            }
+            Cmd::Suggest {
+                cdp,
+                tab,
+                since,
+                unlike,
+            } => cmds::cmd_suggest(&cdp, tab.as_deref(), since, unlike).await,
             Cmd::Mcp { receipts, verbose } => mcp::serve(CheckTool { receipts, verbose })
                 .await
                 .map(|()| 0),

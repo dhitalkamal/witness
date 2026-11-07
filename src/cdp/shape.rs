@@ -10,6 +10,20 @@ use serde_json::Value;
 /// chrome masks password values with this bullet
 const MASK: char = '\u{2022}';
 
+/// every node, ignored ones included: they still link children to their parents,
+/// so ancestry (is this inside main?) must be walked over all of them
+pub fn ax_all(res: &Value) -> Result<Vec<Value>> {
+    let nodes = res["nodes"]
+        .as_array()
+        .context("accessibility answer has no node list")?;
+    for n in nodes {
+        if n.get("ignored").is_some_and(|v| !v.is_boolean()) {
+            bail!("accessibility node has an unreadable ignored flag");
+        }
+    }
+    Ok(nodes.clone())
+}
+
 /// non-ignored nodes from Accessibility.queryAXTree / getFullAXTree
 pub fn ax_nodes(res: &Value) -> Result<Vec<Value>> {
     let nodes = res["nodes"]

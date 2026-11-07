@@ -164,9 +164,11 @@ impl CdpPage {
     /// what the page shows to assistive tech, flattened, for suggesting facts
     pub async fn snapshot(&mut self) -> Result<Snapshot> {
         let tree = self.call("Accessibility.getFullAXTree", json!({})).await?;
+        // ancestry over every node; suggestions only from the ones assistive tech uses
+        let all = shape::ax_all(&tree)?;
         let nodes = shape::ax_nodes(&tree)?;
         // parent links, to tell what sits inside the main landmark
-        let parent: HashMap<String, (String, String)> = nodes
+        let parent: HashMap<String, (String, String)> = all
             .iter()
             .filter_map(|n| {
                 let id = n["nodeId"].as_str()?.to_string();

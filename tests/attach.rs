@@ -155,3 +155,24 @@ async fn snapshot_reads_roles_names_values_and_main_region() {
     let save = save.expect("the Save button label is in the tree");
     assert!(save.in_control, "{save:?}");
 }
+
+#[tokio::test]
+async fn text_behind_ignored_wrappers_still_counts_as_inside_main() {
+    let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/wrapped.html");
+    let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
+    agent
+        .open(&format!("file://{}", p.display()), 200)
+        .await
+        .unwrap();
+    let viewer = Browser::attach(agent.endpoint(), false).await.unwrap();
+    let mut page = viewer.inspect(Some("wrapped.html")).await.unwrap();
+    let snap = page.snapshot().await.unwrap();
+    viewer.close().await;
+    agent.close().await;
+    let deep = snap
+        .items
+        .iter()
+        .find(|i| i.role == "StaticText" && i.name == "Deep content")
+        .expect("text present");
+    assert!(deep.in_main, "{deep:?}");
+}
