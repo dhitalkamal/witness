@@ -54,8 +54,7 @@ pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
         |it: &&AxItem| !it.name.trim().is_empty() && !volatile(&it.name) && !volatile(&it.value);
     let mut out = vec![Suggestion {
         fact: fact(Check::Url {
-            // exact path, then any query or fragment: those change between runs
-            pattern: format!("{}([?#].*)?$", regex::escape(url_path(&after.url))),
+            pattern: url_pattern(&after.url),
         }),
         why: "page url (query dropped, it changes between runs)".into(),
     }];
@@ -64,7 +63,8 @@ pub fn suggest(before: Option<&Snapshot>, after: &Snapshot) -> Vec<Suggestion> {
     let mut groups: Vec<[Vec<Suggestion>; 2]> =
         vec![Default::default(), Default::default(), Default::default()];
     for it in after.items.iter().filter(usable) {
-        let new = !existed(it);
+        // without a before-snapshot nothing is known to be new, so nothing claims it
+        let new = before.is_some() && !existed(it);
         let (group, check, why) = if FIELD_ROLES.contains(&it.role.as_str()) && !it.value.is_empty()
         {
             let why = if new {
@@ -165,10 +165,29 @@ fn same_words(a: &Check, b: &Check) -> bool {
     matches!((words(a), words(b)), (Some(x), Some(y)) if x == y)
 }
 
+/// whole-url regex: any scheme and host, this exact path, then any query or
+/// fragment (those change between runs). anchored at both ends so a page with
+/// the same tail under another path does not match.
+fn url_pattern(url: &str) -> String {
+    let path = url_path(url);
+    // a bare host shows as "https://x" or "https://x/"; accept both
+    let path = if path == "/" {
+        "/?".to_string()
+    } else {
+        regex::escape(path)
+    };
+    format!(r"^[a-z][a-z0-9+.\-]*://[^/?#]*{path}([?#].*)?$")
+}
+
 fn url_path(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let path = rest.find('/').map_or("/", |i| &rest[i..]);
-    path.split(['?', '#']).next().unwrap_or("/")
+    // the host ends at the first of / ? #, so "h?x=/y" has path "/"
+    let start = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let tail = &rest[start..];
+    if !tail.starts_with('/') {
+        return "/";
+    }
+    tail.split(['?', '#']).next().unwrap_or("/")
 }
 
 fn quoted(s: &str) -> String {
@@ -199,3 +218,5 @@ pub fn to_toml(suggestions: &[Suggestion]) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_edges;

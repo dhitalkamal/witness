@@ -3,7 +3,7 @@
 use super::*;
 use crate::domain::{Check, parse_facts};
 
-fn item(role: &str, name: &str, value: &str, in_main: bool) -> AxItem {
+pub(super) fn item(role: &str, name: &str, value: &str, in_main: bool) -> AxItem {
     AxItem {
         role: role.into(),
         name: name.into(),
@@ -44,11 +44,11 @@ fn text_inside_controls_is_never_suggested_as_text() {
     );
 }
 
-fn checks(s: &[Suggestion]) -> Vec<Check> {
+pub(super) fn checks(s: &[Suggestion]) -> Vec<Check> {
     s.iter().map(|x| x.fact.check.clone()).collect()
 }
 
-fn inventory() -> Snapshot {
+pub(super) fn inventory() -> Snapshot {
     Snapshot {
         url: "https://shop.test/inventory.html".into(),
         items: vec![
@@ -60,7 +60,7 @@ fn inventory() -> Snapshot {
     }
 }
 
-fn cart() -> Snapshot {
+pub(super) fn cart() -> Snapshot {
     Snapshot {
         url: "https://shop.test/cart.html?session=abc".into(),
         items: vec![
