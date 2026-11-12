@@ -159,16 +159,37 @@ impl CdpPage {
 
     /// wait until the dom has been quiet for a moment; false if it never went quiet
     pub async fn settle(&mut self) -> Result<bool> {
-        let res = self
-            .call(
+        // every frame waits at the same time; the page is settled only when all
+        // of them are, since a frame still rendering would be read too early
+        let frames = self.frames().await?;
+        let client = &self.client;
+        let waits = frames.iter().map(|f| async move {
+            let call = client.call(
                 "Runtime.callFunctionOn",
-                json!({ "functionDeclaration": SETTLE, "executionContextId": self.world,
+                json!({ "functionDeclaration": SETTLE, "executionContextId": f.world,
                         "arguments": [{ "value": QUIET_MS }, { "value": SETTLE_MAX_MS }],
                         "awaitPromise": true, "returnByValue": true }),
-            )
-            .await?;
-        // a script error is not the same as "never went quiet"; report it as an error
-        shape::boolean(&shape::call_value(&res)?)
+                Some(&f.session),
+            );
+            if f.main {
+                // a script error is not the same as "never went quiet"; report it
+                return shape::boolean(&shape::call_value(&call.await?)?);
+            }
+            // a child frame can be torn down mid-wait (ad slots) and then never
+            // answers: past the cap, or on any error, it simply has not settled
+            let cap = std::time::Duration::from_millis(SETTLE_MAX_MS + 1000);
+            Ok(match tokio::time::timeout(cap, call).await {
+                Ok(Ok(res)) => shape::call_value(&res)
+                    .and_then(|v| shape::boolean(&v))
+                    .unwrap_or(false),
+                _ => false,
+            })
+        });
+        let mut all = true;
+        for settled in futures_util::future::join_all(waits).await {
+            all &= settled?;
+        }
+        Ok(all)
     }
 
     /// sha256 of the current dom, so a receipt can name the exact page it saw

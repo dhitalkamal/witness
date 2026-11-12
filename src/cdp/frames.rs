@@ -29,6 +29,9 @@ pub(super) struct Frame {
     /// page point to get the point inside the frame (for elementFromPoint)
     pub origin: (f64, f64),
     pub main: bool,
+    /// the iframe element holding this frame: (session it lives in, its node id).
+    /// None for the main frame
+    pub owner: Option<(String, i64)>,
 }
 
 /// an element in some frame
@@ -52,8 +55,8 @@ impl CdpPage {
     /// every frame in the tab, the main frame first
     pub(super) async fn frames(&mut self) -> Result<Vec<Frame>> {
         let mut out = Vec::new();
-        let mut todo = vec![(self.session.clone(), (0.0, 0.0))];
-        while let Some((session, viewport)) = todo.pop() {
+        let mut todo = vec![(self.session.clone(), (0.0, 0.0), None)];
+        while let Some((session, viewport, root_owner)) = todo.pop() {
             let tree = self
                 .client
                 .call("Page.getFrameTree", json!({}), Some(&session))
@@ -64,11 +67,14 @@ impl CdpPage {
                 let main = session == self.session && i == 0;
                 let world = self.world_in(&session, &id, main).await?;
                 // the session's root frame fills its viewport; others sit in an owner element
-                let origin = match i {
-                    0 => viewport,
+                let (origin, owner) = match i {
+                    0 => (viewport, root_owner.clone()),
                     _ => {
-                        let (x, y) = self.owner_box(&session, &id).await?;
-                        (viewport.0 + x, viewport.1 + y)
+                        let (x, y, node) = self.owner_box(&session, &id).await?;
+                        (
+                            (viewport.0 + x, viewport.1 + y),
+                            Some((session.clone(), node)),
+                        )
                     }
                 };
                 out.push(Frame {
@@ -78,6 +84,7 @@ impl CdpPage {
                     viewport,
                     origin,
                     main,
+                    owner,
                 });
             }
             for child in self.children.under(&session) {
@@ -89,8 +96,12 @@ impl CdpPage {
                     .as_str()
                     .context("frame has no id")?
                     .to_string();
-                let (x, y) = self.owner_box(&session, &root).await?;
-                todo.push((child, (viewport.0 + x, viewport.1 + y)));
+                let (x, y, node) = self.owner_box(&session, &root).await?;
+                todo.push((
+                    child,
+                    (viewport.0 + x, viewport.1 + y),
+                    Some((session.clone(), node)),
+                ));
             }
         }
         Ok(out)
@@ -121,8 +132,8 @@ impl CdpPage {
     }
 
     /// top-left of a frame's content box, in the coordinates of the session
-    /// that holds its owner element (the iframe tag)
-    async fn owner_box(&self, parent: &str, frame: &str) -> Result<(f64, f64)> {
+    /// that holds its owner element (the iframe tag), plus that element's node id
+    async fn owner_box(&self, parent: &str, frame: &str) -> Result<(f64, f64, i64)> {
         let owner = self
             .client
             .call(
@@ -146,6 +157,7 @@ impl CdpPage {
         Ok((
             q[0].as_f64().context("frame box has no x")?,
             q[1].as_f64().context("frame box has no y")?,
+            node,
         ))
     }
 

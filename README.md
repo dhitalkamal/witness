@@ -82,8 +82,10 @@ Facts and replay targets reach into iframes, nested ones included, whether the
 frame comes from the same site or another one (a payment widget, an embedded
 editor). Chrome runs frames from another site in their own process; witness
 starts Chrome with site isolation on, as desktop Chrome has it, so a route
-meets the same frames it will meet in a real browser. The page-settle wait and
-`suggest` still look at the top page only.
+meets the same frames it will meet in a real browser. The settle wait covers
+every frame (a frame torn down mid-wait just counts as not settled), popups a
+frame opens are handled like the page's own, and `suggest` reads frames too,
+counting a frame's content only when its iframe sits in the page's main area.
 
 Exit codes: 0 every fact yes, 1 any fact no, 2 some unknown and none no,
 3 witness could not run (bad arguments, bad facts file, chrome or page failed).
