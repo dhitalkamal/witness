@@ -25,7 +25,7 @@ fn text_inside_controls_is_never_suggested_as_text() {
         url: "https://shop.test/form.html".into(),
         items: vec![item("textbox", "Last Name", "Dhital", true), typed, label],
     };
-    let c = checks(&suggest(None, &snap));
+    let c = checks(&suggest(None, &snap, None));
     assert!(c.contains(&Check::Field {
         name: "Last Name".into(),
         value: "Dhital".into()
@@ -83,7 +83,7 @@ pub(super) fn cart() -> Snapshot {
 
 #[test]
 fn url_fact_uses_the_path_without_query_and_anchors_it() {
-    let s = suggest(None, &cart());
+    let s = suggest(None, &cart(), None);
     let Check::Url { pattern } = &s[0].fact.check else {
         panic!("first suggestion is the url")
     };
@@ -102,21 +102,12 @@ fn url_fact_uses_the_path_without_query_and_anchors_it() {
 
 #[test]
 fn state_carrying_names_headings_and_main_text_are_suggested() {
-    let c = checks(&suggest(Some(&inventory()), &cart()));
+    let c = checks(&suggest(Some(&inventory()), &cart(), None));
     assert!(
-        c.contains(&Check::Element {
-            role: "button".into(),
-            name: "Cart, 1 items".into()
-        }),
+        c.contains(&Check::element("button", "Cart, 1 items")),
         "{c:?}"
     );
-    assert!(
-        c.contains(&Check::Element {
-            role: "heading".into(),
-            name: "Your Cart".into()
-        }),
-        "{c:?}"
-    );
+    assert!(c.contains(&Check::element("heading", "Your Cart")), "{c:?}");
     assert!(
         c.contains(&Check::Text {
             text: "Sauce Labs Backpack".into()
@@ -133,12 +124,9 @@ fn state_carrying_names_headings_and_main_text_are_suggested() {
 
 #[test]
 fn noise_is_left_out() {
-    let c = checks(&suggest(Some(&inventory()), &cart()));
+    let c = checks(&suggest(Some(&inventory()), &cart(), None));
     // a plain button label carries no state; text outside main is chrome
-    assert!(!c.contains(&Check::Element {
-        role: "button".into(),
-        name: "Remove".into()
-    }));
+    assert!(!c.contains(&Check::element("button", "Remove")));
     assert!(!c.contains(&Check::Text {
         text: "Menu".into()
     }));
@@ -160,7 +148,7 @@ fn noise_is_left_out() {
 fn changed_field_values_are_suggested_first_after_the_url() {
     let mut after = inventory();
     after.items[1].value = "Price (low to high)".into();
-    let s = suggest(Some(&inventory()), &after);
+    let s = suggest(Some(&inventory()), &after, None);
     assert_eq!(
         s[1].fact.check,
         Check::Field {
@@ -177,7 +165,7 @@ fn empty_fields_are_not_suggested() {
         url: "https://x.test/a".into(),
         items: vec![item("textbox", "Email", "", true)],
     };
-    assert_eq!(suggest(None, &snap).len(), 1);
+    assert_eq!(suggest(None, &snap, None).len(), 1);
 }
 
 #[test]
@@ -187,12 +175,12 @@ fn at_most_twelve_suggestions() {
         snap.items
             .push(item("StaticText", &format!("Product {i}"), "", true));
     }
-    assert_eq!(suggest(None, &snap).len(), 12);
+    assert_eq!(suggest(None, &snap, None).len(), 12);
 }
 
 #[test]
 fn toml_output_round_trips_through_the_parser() {
-    let s = suggest(Some(&inventory()), &cart());
+    let s = suggest(Some(&inventory()), &cart(), None);
     let toml = to_toml(&s);
     let parsed = parse_facts(&toml).expect("suggestions must be a valid facts file");
     assert_eq!(parsed.len(), s.len());
@@ -205,7 +193,7 @@ fn toml_escapes_quotes_and_backslashes() {
         url: "https://x.test/a".into(),
         items: vec![item("StaticText", r#"Say "hi" \ bye"#, "", true)],
     };
-    let parsed = parse_facts(&to_toml(&suggest(None, &snap))).unwrap();
+    let parsed = parse_facts(&to_toml(&suggest(None, &snap, None))).unwrap();
     assert_eq!(
         parsed[1].check,
         Check::Text {

@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- an ad layer sits on top of the form, like real sites with sticky ads -->
+<html>
+<head><title>Covered</title></head>
+<body>
+<main>
+  <button type="button" id="submit">Submit</button>
+  <p id="out"></p>
+</main>
+<div id="ad" style="position:fixed;inset:0;background:rgba(0,0,0,0.05)">Advert</div>
+<script>
+  document.getElementById("submit").addEventListener("click", () => {
+    document.getElementById("out").textContent = "Submitted";
+  });
+</script>
+</body>
+</html>

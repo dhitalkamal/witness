@@ -4,7 +4,7 @@
 //! an id is an event and goes to a broadcast channel. flat sessions: each
 //! message may carry a sessionId for the tab it targets.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Duration;
@@ -34,6 +34,8 @@ pub struct Client {
     events: broadcast::Sender<Event>,
     /// set by the reader when the socket ends, so later calls fail at once
     closed: Arc<AtomicBool>,
+    /// ids of calls whose request and answer carry secrets (cookies); -v does not print them
+    quiet: Arc<std::sync::Mutex<HashSet<u64>>>,
     verbose: bool,
 }
 
@@ -60,17 +62,35 @@ impl Client {
         let pending: Pending = Arc::new(Mutex::new(HashMap::new()));
         let (events, _) = broadcast::channel(1024);
         let closed = Arc::new(AtomicBool::new(false));
-        let (reader_pending, reader_events, reader_closed) =
-            (pending.clone(), events.clone(), closed.clone());
+        let quiet: Arc<std::sync::Mutex<HashSet<u64>>> = Arc::default();
+        let (reader_pending, reader_events, reader_closed, reader_quiet) = (
+            pending.clone(),
+            events.clone(),
+            closed.clone(),
+            quiet.clone(),
+        );
         tokio::spawn(async move {
             while let Some(Ok(msg)) = source.next().await {
                 let Message::Text(text) = msg else { continue };
-                if verbose {
-                    eprintln!("cdp <- {}", short(&text));
-                }
                 let Ok(v) = serde_json::from_str::<Value>(&text) else {
                     continue;
                 };
+                if verbose {
+                    let id = v.get("id").and_then(Value::as_u64);
+                    let hidden = id.is_some_and(|id| {
+                        reader_quiet
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .remove(&id)
+                    });
+                    match hidden {
+                        true => eprintln!(
+                            "cdp <- (answer to call {} hidden: holds secrets)",
+                            id.unwrap_or(0)
+                        ),
+                        false => eprintln!("cdp <- {}", short(&text)),
+                    }
+                }
                 if let Some(id) = v.get("id").and_then(Value::as_u64) {
                     if let Some(tx) = reader_pending.lock().await.remove(&id) {
                         let res = match v.get("error") {
@@ -103,6 +123,7 @@ impl Client {
             outbox,
             events,
             closed,
+            quiet,
             verbose,
         })
     }
@@ -113,7 +134,33 @@ impl Client {
     }
 
     pub async fn call(&self, method: &str, params: Value, session: Option<&str>) -> Result<Value> {
+        self.send(method, params, session, false).await
+    }
+
+    /// a call whose request or answer holds secrets: -v logs only that it happened
+    pub async fn call_quiet(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+    ) -> Result<Value> {
+        self.send(method, params, session, true).await
+    }
+
+    async fn send(
+        &self,
+        method: &str,
+        params: Value,
+        session: Option<&str>,
+        quiet: bool,
+    ) -> Result<Value> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        if quiet && self.verbose {
+            self.quiet
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .insert(id);
+        }
         let mut msg = json!({ "id": id, "method": method, "params": params });
         if let Some(s) = session {
             msg["sessionId"] = json!(s);
@@ -128,7 +175,10 @@ impl Client {
         }
         let text = msg.to_string();
         if self.verbose {
-            eprintln!("cdp -> {}", short(&text));
+            match quiet {
+                true => eprintln!("cdp -> {method} (call {id}, params hidden: hold secrets)"),
+                false => eprintln!("cdp -> {}", short(&text)),
+            }
         }
         self.outbox
             .send(Message::Text(text))

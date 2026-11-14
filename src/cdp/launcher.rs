@@ -29,6 +29,34 @@ pub fn find_chrome(
         .context("no chrome found; install chrome or set WITNESS_CHROME to a chrome binary")
 }
 
+/// like find_chrome, but for a visible window when `show`: chrome-headless-shell
+/// cannot open one, so it is skipped among candidates and refused when named
+pub fn pick_chrome(
+    explicit: Option<&Path>,
+    env: Option<PathBuf>,
+    candidates: &[PathBuf],
+    show: bool,
+) -> Result<PathBuf> {
+    if !show {
+        return find_chrome(explicit, env, candidates);
+    }
+    let windowed: Vec<PathBuf> = candidates.iter().filter(|p| can_show(p)).cloned().collect();
+    let chosen = find_chrome(explicit, env, &windowed)
+        .context("--show needs a full chrome (chrome-headless-shell cannot show a window)")?;
+    if !can_show(&chosen) {
+        bail!(
+            "{} cannot show a window; point --chrome or WITNESS_CHROME at a full chrome for --show",
+            chosen.display()
+        );
+    }
+    Ok(chosen)
+}
+
+fn can_show(p: &Path) -> bool {
+    !p.file_name()
+        .is_some_and(|n| n.to_string_lossy().contains("headless-shell"))
+}
+
 /// chrome writes "<port>\n<browser ws path>" to DevToolsActivePort in its profile dir
 pub fn ws_url_from_active_port(contents: &str) -> Result<String> {
     let mut lines = contents.lines();
@@ -107,6 +135,28 @@ mod tests {
         assert_eq!(find_chrome(Some(&a), Some(b.clone()), &cands).unwrap(), a);
         assert_eq!(find_chrome(None, Some(b.clone()), &cands).unwrap(), b);
         assert_eq!(find_chrome(None, None, &cands).unwrap(), c);
+    }
+
+    #[test]
+    fn show_mode_skips_and_refuses_the_headless_shell() {
+        let dir = tempfile::tempdir().unwrap();
+        let shell = dir.path().join("chrome-headless-shell");
+        let chrome = dir.path().join("Google Chrome");
+        std::fs::write(&shell, "").unwrap();
+        std::fs::write(&chrome, "").unwrap();
+        let cands = vec![shell.clone(), chrome.clone()];
+        // invisible runs keep preferring the smaller headless shell
+        assert_eq!(pick_chrome(None, None, &cands, false).unwrap(), shell);
+        assert_eq!(pick_chrome(None, None, &cands, true).unwrap(), chrome);
+        let err = pick_chrome(Some(&shell), None, &cands, true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot show a window"), "{err}");
+        let err = pick_chrome(None, Some(shell.clone()), &cands, true)
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("cannot show a window"), "{err}");
+        assert!(pick_chrome(None, None, &[shell], true).is_err());
     }
 
     #[test]

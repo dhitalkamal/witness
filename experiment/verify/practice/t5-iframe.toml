@@ -1,0 +1,8 @@
+name = "t5-iframe"
+start = "https://the-internet.herokuapp.com/iframe"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Rich Text Area. Press ALT-0 for help." }
+text = "hello"

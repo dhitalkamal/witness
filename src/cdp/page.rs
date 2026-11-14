@@ -4,7 +4,6 @@
 //! patch the functions we call. roles, names and field values come from
 //! chrome's accessibility tree in the browser process, out of the page's reach.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -12,9 +11,11 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use super::client::Client;
+use super::frames::{Frame, Node};
 use super::shape;
+use crate::check::element::Found;
 use crate::check::{Lookup, Page};
-use crate::domain::suggest::{AxItem, FIELD_ROLES, Snapshot};
+use crate::domain::suggest::FIELD_ROLES;
 
 // deepest element whose rendered text contains the needle. innerText skips
 // display:none and visibility:hidden content, so hidden text does not count.
@@ -60,24 +61,22 @@ pub struct CdpPage {
     pub(super) client: Arc<Client>,
     pub(super) session: String,
     pub(super) world: i64,
+    /// notices popups, which freeze the tab; see popup.rs
+    pub(super) popup: super::popup::PopupSentinel,
+    /// sessions of frames from other sites; see frames.rs
+    pub(super) children: super::frames::Children,
+    /// our worlds in child frames, dropped whenever the page may have changed
+    pub(super) worlds: super::frames::Worlds,
 }
 
 impl CdpPage {
-    async fn call(&self, method: &str, params: Value) -> Result<Value> {
-        self.client.call(method, params, Some(&self.session)).await
+    /// a handle that resolves when a popup opens in this tab
+    pub fn popups(&self) -> super::popup::PopupSentinel {
+        self.popup.clone()
     }
 
-    /// run a function in our isolated world; arguments travel as data, never as source
-    async fn in_world(&self, function: &str, args: Vec<Value>) -> Result<Value> {
-        let args: Vec<Value> = args.into_iter().map(|v| json!({ "value": v })).collect();
-        let res = self
-            .call(
-                "Runtime.callFunctionOn",
-                json!({ "functionDeclaration": function, "executionContextId": self.world,
-                        "arguments": args, "returnByValue": true }),
-            )
-            .await?;
-        shape::call_value(&res)
+    pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value> {
+        self.client.call(method, params, Some(&self.session)).await
     }
 
     async fn root_node(&self) -> Result<i64> {
@@ -88,7 +87,11 @@ impl CdpPage {
     }
 
     /// non-ignored accessibility nodes, optionally filtered by name and role
-    async fn ax_query(&self, name: Option<&str>, role: Option<&str>) -> Result<Vec<Value>> {
+    pub(super) async fn ax_query(
+        &self,
+        name: Option<&str>,
+        role: Option<&str>,
+    ) -> Result<Vec<Value>> {
         let mut params = json!({ "nodeId": self.root_node().await? });
         if let Some(n) = name {
             params["accessibleName"] = json!(n);
@@ -100,98 +103,93 @@ impl CdpPage {
         shape::ax_nodes(&res)
     }
 
-    /// visible text of the dom node behind an accessibility node, read in our world
-    async fn node_text(&self, ax: &Value) -> Result<String> {
-        let backend = ax["backendDOMNodeId"]
+    /// visible text of the dom node behind an accessibility node, read in its frame
+    async fn node_text(&self, f: &Frame, ax: &Value) -> Result<String> {
+        let id = ax["backendDOMNodeId"]
             .as_i64()
             .context("ax node has no dom node")?;
-        let obj = self
-            .call(
-                "DOM.resolveNode",
-                json!({ "backendNodeId": backend, "executionContextId": self.world }),
-            )
-            .await?;
-        let object_id = obj["object"]["objectId"]
-            .as_str()
-            .context("could not resolve dom node")?;
-        let res = self
-            .call(
-                "Runtime.callFunctionOn",
-                json!({ "functionDeclaration": INNER_TEXT, "objectId": object_id, "returnByValue": true }),
-            )
-            .await?;
-        shape::text_or_null(&shape::call_value(&res)?)?
+        let node = Node {
+            frame: f.clone(),
+            id,
+        };
+        shape::text_or_null(&self.on(&node, INNER_TEXT, vec![]).await?)?
             .context("element text came back empty-handed")
+    }
+
+    /// accessibility nodes with this role and name. elements whose role takes no
+    /// name (listitem, paragraph) fall back to their visible text. shared by element
+    /// facts and replay targets so both find things the same way.
+    /// elements with this role, and this accessible name when one is given,
+    /// in every frame of the tab
+    pub(super) async fn matching(
+        &mut self,
+        role: &str,
+        name: Option<&str>,
+    ) -> Result<Vec<(Node, Value)>> {
+        let mut hits = Vec::new();
+        for f in self.frames().await? {
+            for ax in self.ax_in(&f, Some(role)).await? {
+                let matched = match name {
+                    None => true,
+                    Some(name) => {
+                        let ax_name = ax_str(&ax, "name");
+                        if ax_name.is_empty() {
+                            same_name(&self.node_text(&f, &ax).await?, name)
+                        } else {
+                            same_name(&ax_name, name)
+                        }
+                    }
+                };
+                if matched {
+                    let id = ax["backendDOMNodeId"]
+                        .as_i64()
+                        .context("ax node has no dom node")?;
+                    hits.push((
+                        Node {
+                            frame: f.clone(),
+                            id,
+                        },
+                        ax,
+                    ));
+                }
+            }
+        }
+        Ok(hits)
     }
 
     /// wait until the dom has been quiet for a moment; false if it never went quiet
     pub async fn settle(&mut self) -> Result<bool> {
-        let res = self
-            .call(
+        // every frame waits at the same time; the page is settled only when all
+        // of them are, since a frame still rendering would be read too early
+        let frames = self.frames().await?;
+        let client = &self.client;
+        let waits = frames.iter().map(|f| async move {
+            let call = client.call(
                 "Runtime.callFunctionOn",
-                json!({ "functionDeclaration": SETTLE, "executionContextId": self.world,
+                json!({ "functionDeclaration": SETTLE, "executionContextId": f.world,
                         "arguments": [{ "value": QUIET_MS }, { "value": SETTLE_MAX_MS }],
                         "awaitPromise": true, "returnByValue": true }),
-            )
-            .await?;
-        // a script error is not the same as "never went quiet"; report it as an error
-        shape::boolean(&shape::call_value(&res)?)
-    }
-
-    /// what the page shows to assistive tech, flattened, for suggesting facts
-    pub async fn snapshot(&mut self) -> Result<Snapshot> {
-        let tree = self.call("Accessibility.getFullAXTree", json!({})).await?;
-        let nodes = shape::ax_nodes(&tree)?;
-        // parent links, to tell what sits inside the main landmark
-        let parent: HashMap<String, (String, String)> = nodes
-            .iter()
-            .filter_map(|n| {
-                let id = n["nodeId"].as_str()?.to_string();
-                let up = n["parentId"].as_str().unwrap_or("").to_string();
-                Some((id, (up, ax_str(n, "role"))))
-            })
-            .collect();
-        // is there an ancestor (not the node itself) whose role passes the test
-        let has_ancestor = |start: &str, want: &dyn Fn(&str) -> bool| {
-            let mut id = parent
-                .get(start)
-                .map(|(up, _)| up.clone())
-                .unwrap_or_default();
-            // bounded walk: a malformed tree must not loop forever
-            for _ in 0..200 {
-                let Some((up, role)) = parent.get(&id) else {
-                    return false;
-                };
-                if want(role) {
-                    return true;
-                }
-                id = up.clone();
+                Some(&f.session),
+            );
+            if f.main {
+                // a script error is not the same as "never went quiet"; report it
+                return shape::boolean(&shape::call_value(&call.await?)?);
             }
-            false
-        };
-        let in_main = |id: &str| has_ancestor(id, &|r| r == "main");
-        let in_control =
-            |id: &str| has_ancestor(id, &|r| r == "button" || FIELD_ROLES.contains(&r));
-        let items = nodes
-            .iter()
-            // inline text boxes repeat their StaticText parent word for word
-            .filter(|n| {
-                ax_str(n, "role") != "InlineTextBox" && !ax_str(n, "name").trim().is_empty()
+            // a child frame can be torn down mid-wait (ad slots) and then never
+            // answers: past the cap, or on any error, it simply has not settled
+            let cap = std::time::Duration::from_millis(SETTLE_MAX_MS + 1000);
+            Ok(match tokio::time::timeout(cap, call).await {
+                Ok(Ok(res)) => shape::call_value(&res)
+                    .and_then(|v| shape::boolean(&v))
+                    .unwrap_or(false),
+                _ => false,
             })
-            .map(|n| AxItem {
-                role: ax_str(n, "role"),
-                name: ax_str(n, "name").trim().to_string(),
-                // unreadable (e.g. masked password) becomes empty, and empty
-                // fields are never suggested; this feeds suggestions, not verdicts
-                value: shape::field_value(n).unwrap_or_default(),
-                in_main: in_main(n["nodeId"].as_str().unwrap_or("")),
-                in_control: in_control(n["nodeId"].as_str().unwrap_or("")),
-            })
-            .collect();
-        Ok(Snapshot {
-            url: self.url().await?,
-            items,
-        })
+        });
+        let mut all = true;
+        for settled in futures_util::future::join_all(waits).await {
+            all &= settled?;
+        }
+        Ok(all)
     }
 
     /// sha256 of the current dom, so a receipt can name the exact page it saw
@@ -207,7 +205,14 @@ impl CdpPage {
     }
 }
 
-fn ax_str(node: &Value, key: &str) -> String {
+/// names compared the way a person reads them: label markup often leaves
+/// stray spaces (chrome reports "<label> <input> Remember me</label>" as
+/// " Remember me"), which must not turn a real match into "no"
+fn same_name(a: &str, b: &str) -> bool {
+    a.split_whitespace().eq(b.split_whitespace())
+}
+
+pub(super) fn ax_str(node: &Value, key: &str) -> String {
     node[key]["value"].as_str().unwrap_or("").to_string()
 }
 
@@ -224,16 +229,34 @@ impl Page for CdpPage {
     }
 
     async fn find_text(&mut self, text: &str) -> Result<Option<String>> {
-        shape::text_or_null(&self.in_world(FIND_TEXT, vec![json!(text)]).await?)
+        for f in self.frames().await? {
+            let hit = self.in_frame(&f, FIND_TEXT, vec![json!(text)]).await?;
+            if let Some(found) = shape::text_or_null(&hit)? {
+                return Ok(Some(found));
+            }
+        }
+        Ok(None)
     }
 
     async fn field_value(&mut self, name: &str) -> Result<Lookup> {
-        let fields: Vec<_> = self
-            .ax_query(Some(name), None)
-            .await?
-            .into_iter()
-            .filter(|n| FIELD_ROLES.contains(&ax_str(n, "role").as_str()))
-            .collect();
+        let mut fields = Vec::new();
+        for f in self.frames().await? {
+            // the main frame asks chrome to match the name; frames are filtered here
+            let nodes = match f.main {
+                true => self.ax_query(Some(name), None).await?,
+                false => self
+                    .ax_in(&f, None)
+                    .await?
+                    .into_iter()
+                    .filter(|n| same_name(&ax_str(n, "name"), name))
+                    .collect(),
+            };
+            fields.extend(
+                nodes
+                    .into_iter()
+                    .filter(|n| FIELD_ROLES.contains(&ax_str(n, "role").as_str())),
+            );
+        }
         Ok(match fields.as_slice() {
             [] => Lookup::None,
             [one] => Lookup::One(shape::field_value(one)?),
@@ -241,25 +264,20 @@ impl Page for CdpPage {
         })
     }
 
-    async fn element(&mut self, role: &str, name: &str) -> Result<Lookup> {
-        // match on the accessible name; elements whose role takes no name (listitem,
-        // paragraph) fall back to their visible text
-        let mut hits = Vec::new();
-        for node in self.ax_query(None, Some(role)).await? {
-            let ax_name = ax_str(&node, "name");
-            let matched = if ax_name.is_empty() {
-                self.node_text(&node).await? == name
-            } else {
-                ax_name == name
-            };
-            if matched {
-                hits.push(node);
+    async fn elements(&mut self, role: &str, name: Option<&str>) -> Result<Vec<Found>> {
+        let mut out = Vec::new();
+        for (node, ax) in self.matching(role, name).await? {
+            // roles that take no name (listitem) are known by their visible text.
+            // evidence only: whether it matched was already decided above
+            let mut shown = ax_str(&ax, "name").trim().to_string();
+            if shown.is_empty() {
+                shown = self.node_text(&node.frame, &ax).await.unwrap_or_default();
             }
+            out.push(Found {
+                name: shown,
+                states: shape::ax_states(&ax)?,
+            });
         }
-        Ok(match hits.len() {
-            0 => Lookup::None,
-            1 => Lookup::One(format!("{role} {name:?}")),
-            n => Lookup::Many(n),
-        })
+        Ok(out)
     }
 }

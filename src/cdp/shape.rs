@@ -4,11 +4,59 @@
 //! match": with `not = true` that becomes a pass. every helper here errors on
 //! an unexpected shape, so the fact ends up unknown instead.
 
+use std::collections::BTreeMap;
+
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
 
+use crate::domain::State;
+
 /// chrome masks password values with this bullet
 const MASK: char = '\u{2022}';
+
+/// every node, ignored ones included: they still link children to their parents,
+/// so ancestry (is this inside main?) must be walked over all of them
+pub fn ax_all(res: &Value) -> Result<Vec<Value>> {
+    let nodes = res["nodes"]
+        .as_array()
+        .context("accessibility answer has no node list")?;
+    for n in nodes {
+        if n.get("ignored").is_some_and(|v| !v.is_boolean()) {
+            bail!("accessibility node has an unreadable ignored flag");
+        }
+    }
+    Ok(nodes.clone())
+}
+
+/// the states an element fact can ask about, from a node's properties.
+/// checked is a tristate ("mixed" becomes None); the others are booleans.
+/// a property chrome leaves out is left out here too (it reads as false)
+pub fn ax_states(node: &Value) -> Result<BTreeMap<State, Option<bool>>> {
+    let mut out = BTreeMap::new();
+    let Some(props) = node.get("properties") else {
+        return Ok(out);
+    };
+    let props = props.as_array().context("node properties are not a list")?;
+    for p in props {
+        let state = match p["name"].as_str() {
+            Some("checked") => State::Checked,
+            Some("selected") => State::Selected,
+            Some("disabled") => State::Disabled,
+            Some("expanded") => State::Expanded,
+            _ => continue,
+        };
+        let v = &p["value"]["value"];
+        let on = match (v.as_bool(), v.as_str()) {
+            (Some(b), _) => Some(b),
+            (None, Some("true")) => Some(true),
+            (None, Some("false")) => Some(false),
+            (None, Some("mixed")) => None,
+            _ => bail!("unreadable {} state: {v}", p["name"]),
+        };
+        out.insert(state, on);
+    }
+    Ok(out)
+}
 
 /// non-ignored nodes from Accessibility.queryAXTree / getFullAXTree
 pub fn ax_nodes(res: &Value) -> Result<Vec<Value>> {

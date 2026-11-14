@@ -107,3 +107,14 @@ not = true
     // a hidden value can be neither confirmed nor denied, even under `not`
     assert_eq!(got, vec![Yes, Unknown, Yes, Unknown]);
 }
+
+#[tokio::test]
+async fn invisible_chrome_uses_the_same_desktop_size_as_show_mode() {
+    // layouts differ by viewport; replays must see what a visible run sees
+    let got = check(
+        &fixture("size.html", ""),
+        "[[fact]]\ntext = \"width 1280\"\n",
+    )
+    .await;
+    assert_eq!(got, vec![Verdict::Yes]);
+}

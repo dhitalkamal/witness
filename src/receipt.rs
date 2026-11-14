@@ -28,6 +28,9 @@ pub struct Receipt {
     pub settle_error: Option<String>,
     /// the tab's url changed while facts were checked; the verdict is then unknown
     pub page_changed: bool,
+    /// why nothing could be read or compared: a popup froze the tab, or a
+    /// fresh load landed on another url. every fact is then unknown
+    pub blocked: Option<String>,
     pub started_unix_ms: u128,
     pub finished_unix_ms: u128,
     pub verdict: Verdict,
@@ -44,42 +47,39 @@ pub fn now_ms() -> u128 {
 impl Receipt {
     /// write under `dir` as <start ms>-<pid>.json and return the path
     pub fn write_to(&self, dir: &Path) -> Result<PathBuf> {
-        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-        let path = dir.join(format!(
-            "{}-{}.json",
-            self.started_unix_ms,
-            std::process::id()
-        ));
-        let body = serde_json::to_vec_pretty(self)?;
-        // create_new: two runs in the same millisecond get -1, -2, ... instead of
-        // one silently replacing the other's evidence
-        for n in 0..1000 {
-            let candidate = if n == 0 {
-                path.clone()
-            } else {
-                path.with_extension(format!("{n}.json"))
-            };
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&candidate)
-            {
-                Ok(mut f) => {
-                    std::io::Write::write_all(&mut f, &body)
-                        .with_context(|| format!("writing {}", candidate.display()))?;
-                    return Ok(candidate);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(e) => {
-                    return Err(e).with_context(|| format!("creating {}", candidate.display()));
-                }
-            }
-        }
-        anyhow::bail!(
-            "could not find a free receipt name next to {}",
-            path.display()
-        )
+        let stem = format!("{}-{}", self.started_unix_ms, std::process::id());
+        write_new(dir, &stem, &serde_json::to_vec_pretty(self)?)
     }
+}
+
+/// write `body` as <stem>.json under `dir` without ever replacing a file: a name
+/// that is taken gets .1.json, .2.json, ... so no receipt destroys another
+pub fn write_new(dir: &Path, stem: &str, body: &[u8]) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    for n in 0..1000 {
+        let candidate = if n == 0 {
+            dir.join(format!("{stem}.json"))
+        } else {
+            dir.join(format!("{stem}.{n}.json"))
+        };
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(mut f) => {
+                std::io::Write::write_all(&mut f, body)
+                    .with_context(|| format!("writing {}", candidate.display()))?;
+                return Ok(candidate);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e).with_context(|| format!("creating {}", candidate.display())),
+        }
+    }
+    anyhow::bail!(
+        "could not find a free receipt name for {stem} in {}",
+        dir.display()
+    )
 }
 
 #[cfg(test)]
@@ -97,6 +97,7 @@ mod tests {
             page_settled: None,
             settle_error: None,
             page_changed: false,
+            blocked: None,
             started_unix_ms: started,
             finished_unix_ms: started,
             verdict: Verdict::Yes,

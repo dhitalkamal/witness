@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use super::protocol::Tools;
 use crate::cdp::Browser;
 use crate::domain::{Fact, parse_facts};
+use crate::fresh::{FreshFrom, open_fresh};
 use crate::receipt::now_ms;
 use crate::run::{self, INDEPENDENT, Run, SELF_WRITTEN};
 
@@ -26,8 +27,9 @@ fn schema() -> Value {
         "properties": {
             "cdp": { "type": "string", "description": "your chrome's debugging address on this machine, e.g. http://127.0.0.1:9222" },
             "tab": { "type": "string", "description": "part of the url of the tab to check; needed when several tabs are open" },
+            "fresh": { "type": "boolean", "description": "true: witness reopens the tab's url in its own browser (with your cookies for that url) and checks there, so it sees what the server stored, not what your tab merely shows (optimistic updates). use it to confirm saves; pages behind localStorage logins or reached by a form post may land elsewhere and read unknown" },
             "facts_file": { "type": "string", "description": "path to a .toml facts file written for this task (independent evidence)" },
-            "facts": { "type": "string", "description": "inline toml [[fact]] entries you wrote yourself (self-written, shows intent only)" }
+            "facts": { "type": "string", "description": "inline toml [[fact]] entries you wrote yourself (self-written, shows intent only). each [[fact]] has one of: url = \"regex\"; text = \"visible text\"; field = \"label\" with value = \"...\"; element = { role = \"button\", name = \"Pay\" } with optional checked, selected, disabled, expanded (true or false) and count = n (exact; name optional with count). add not = true to require the opposite." }
         },
         "required": ["cdp"]
     })
@@ -65,11 +67,25 @@ impl CheckTool {
             .context("cdp is required: your chrome's debugging address")?;
         let (facts, source, origin) = load_facts(args)?;
         let started = now_ms();
-        let browser = Browser::attach(addr, self.verbose).await?;
-        let opened = browser.inspect(args["tab"].as_str()).await;
+        let fresh = args["fresh"].as_bool().unwrap_or(false);
+        let (browser, opened, mode, url_requested) = if fresh {
+            let (b, p, tab_url) = open_fresh(FreshFrom {
+                cdp: addr,
+                tab: args["tab"].as_str(),
+                chrome: None,
+                verbose: self.verbose,
+                settle_ms: 500,
+            })
+            .await?;
+            (b, p, "fresh", Some(tab_url))
+        } else {
+            let b = Browser::attach(addr, self.verbose).await?;
+            let p = b.inspect(args["tab"].as_str()).await;
+            (b, p, "attach", None)
+        };
         let run = Run {
-            mode: "attach",
-            url_requested: None,
+            mode,
+            url_requested,
             facts: &facts,
             facts_source: source,
             receipts: &self.receipts,

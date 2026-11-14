@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- native popups: confirm before delete, prompt for a name, alert on save -->
+<html>
+<head><title>Dialogs</title></head>
+<body>
+<main>
+  <h1>Items</h1>
+  <ul id="items"><li>Report.pdf</li></ul>
+  <button type="button" id="delete">Delete</button>
+  <button type="button" id="rename">Rename</button>
+  <button type="button" id="save">Save</button>
+  <button type="button" id="note">Note</button>
+  <p id="out"></p>
+</main>
+<script>
+  const out = document.getElementById("out");
+  document.getElementById("delete").addEventListener("click", () => {
+    if (confirm("Delete Report.pdf?")) {
+      document.getElementById("items").innerHTML = "";
+      out.textContent = "Deleted";
+    } else {
+      out.textContent = "Kept";
+    }
+  });
+  document.getElementById("rename").addEventListener("click", () => {
+    const name = prompt("New name", "Report.pdf");
+    out.textContent = name === null ? "Rename cancelled" : "Renamed to " + name;
+  });
+  document.getElementById("note").addEventListener("click", () => {
+    out.textContent = "Noted";
+  });
+  document.getElementById("save").addEventListener("click", () => {
+    alert("Saved");
+    out.textContent = "Saved at last";
+  });
+</script>
+</body>
+</html>

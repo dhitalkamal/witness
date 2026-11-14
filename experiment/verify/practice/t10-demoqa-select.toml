@@ -1,0 +1,13 @@
+name = "t10 demoqa select-menu"
+start = "https://demoqa.com/select-menu"
+allow_hosts = ["demoqa.com"]
+
+[[step]]
+do = "click"
+target = { role = "combobox", name = "", near = "Select Option" }
+expect = [ { text = "Group 1, option 1" } ]
+
+[[step]]
+do = "click"
+target = { role = "option", name = "Group 1, option 1" }
+expect = [ { text = "Group 1, option 1" } ]

@@ -12,11 +12,13 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 
 use witness::cdp::{Browser, LaunchOptions};
-use witness::domain::suggest::{Snapshot, suggest, to_toml};
 use witness::domain::{exit_code, parse_facts};
+use witness::fresh::{FreshFrom, open_fresh};
 use witness::mcp::{self, tools::CheckTool};
 use witness::receipt::now_ms;
 use witness::run::{self, INDEPENDENT, Run};
+
+mod cmds;
 
 const TOOL_ERROR: u8 = 3;
 
@@ -58,7 +60,12 @@ enum Cmd {
         /// snapshot taken before the step; what changed since is suggested first
         #[arg(long)]
         since: Option<PathBuf>,
+        /// snapshot of a different page of the same site; facts that also hold there are dropped
+        #[arg(long)]
+        unlike: Option<PathBuf>,
     },
+    /// replay a route in a fresh chrome, checking its facts after every step
+    Run(RunArgs),
     /// run as an mcp server on stdio, offering the check tool to ai agents
     Mcp {
         /// where receipts go; tool calls cannot change this
@@ -68,6 +75,33 @@ enum Cmd {
         #[arg(short, long)]
         verbose: bool,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct RunArgs {
+    /// route toml file
+    pub(crate) route: PathBuf,
+    /// a plain input, NAME=VALUE (repeatable)
+    #[arg(long = "input", value_name = "NAME=VALUE")]
+    pub(crate) inputs: Vec<String>,
+    /// an input taken from an environment variable, NAME=VAR; the only way to pass secrets
+    #[arg(long = "input-env", value_name = "NAME=VAR")]
+    pub(crate) input_env: Vec<String>,
+    /// chrome binary (default: WITNESS_CHROME, then known locations)
+    #[arg(long)]
+    pub(crate) chrome: Option<PathBuf>,
+    /// where receipts go
+    #[arg(long, default_value = ".witness/receipts")]
+    pub(crate) receipts: PathBuf,
+    /// replay in a visible chrome window, pausing and highlighting each step
+    #[arg(long)]
+    pub(crate) show: bool,
+    /// pause before each action in milliseconds (default 800 with --show, else 0)
+    #[arg(long, value_name = "MS")]
+    pub(crate) slow_ms: Option<u64>,
+    /// log devtools protocol traffic to stderr (not redacted: debug only)
+    #[arg(short, long)]
+    pub(crate) verbose: bool,
 }
 
 #[derive(Args)]
@@ -84,6 +118,11 @@ struct CheckArgs {
     /// with --cdp: part of the url of the tab to check
     #[arg(long, requires = "cdp")]
     tab: Option<String>,
+    /// with --cdp: reopen the tab's url in witness's own chrome, with the cookies
+    /// the agent's browser would send, instead of reading the agent's tab. sees
+    /// what the server stored, not what the tab merely shows
+    #[arg(long, requires = "cdp")]
+    fresh: bool,
     /// chrome binary (default: WITNESS_CHROME, then known locations)
     #[arg(long)]
     chrome: Option<PathBuf>,
@@ -115,8 +154,14 @@ fn main() -> ExitCode {
     let outcome = rt.block_on(async {
         match cli.cmd {
             Cmd::Check(args) => cmd_check(args).await,
-            Cmd::Snapshot { cdp, tab, out } => cmd_snapshot(&cdp, tab.as_deref(), &out).await,
-            Cmd::Suggest { cdp, tab, since } => cmd_suggest(&cdp, tab.as_deref(), since).await,
+            Cmd::Run(args) => cmds::cmd_run(args).await,
+            Cmd::Snapshot { cdp, tab, out } => cmds::cmd_snapshot(&cdp, tab.as_deref(), &out).await,
+            Cmd::Suggest {
+                cdp,
+                tab,
+                since,
+                unlike,
+            } => cmds::cmd_suggest(&cdp, tab.as_deref(), since, unlike).await,
             Cmd::Mcp { receipts, verbose } => mcp::serve(CheckTool { receipts, verbose })
                 .await
                 .map(|()| 0),
@@ -139,26 +184,38 @@ async fn cmd_check(a: CheckArgs) -> Result<u8> {
     let started = now_ms();
 
     // clap guarantees exactly one of --url and --cdp
-    let (browser, opened, mode) = match (&a.url, &a.cdp) {
+    let (browser, opened, mode, url_requested) = match (&a.url, &a.cdp) {
         (Some(url), _) => {
             let b = Browser::launch(LaunchOptions {
                 chrome: a.chrome,
                 verbose: a.verbose,
+                show: false,
             })
             .await?;
             let p = b.open(url, a.settle_ms).await;
-            (b, p, "launch")
+            (b, p, "launch", Some(url.clone()))
+        }
+        (None, Some(addr)) if a.fresh => {
+            let (b, p, tab_url) = open_fresh(FreshFrom {
+                cdp: addr,
+                tab: a.tab.as_deref(),
+                chrome: a.chrome,
+                verbose: a.verbose,
+                settle_ms: a.settle_ms,
+            })
+            .await?;
+            (b, p, "fresh", Some(tab_url))
         }
         (None, Some(addr)) => {
             let b = Browser::attach(addr, a.verbose).await?;
             let p = b.inspect(a.tab.as_deref()).await;
-            (b, p, "attach")
+            (b, p, "attach", None)
         }
         (None, None) => unreachable!("clap requires --url or --cdp"),
     };
     let run = Run {
         mode,
-        url_requested: a.url,
+        url_requested,
         facts: &facts,
         // a facts file given on the command line comes from the person running witness
         facts_source: INDEPENDENT,
@@ -182,44 +239,4 @@ async fn cmd_check(a: CheckArgs) -> Result<u8> {
     }
     eprintln!("{} -> {}", checked.verdict, checked.receipt.display());
     Ok(exit_code(checked.verdict) as u8)
-}
-
-async fn cmd_snapshot(cdp: &str, tab: Option<&str>, out: &PathBuf) -> Result<u8> {
-    let snap = read_snapshot(cdp, tab).await?;
-    // create_new: refuse to replace an existing file, snapshots hold page text
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(out)
-        .with_context(|| format!("{} already exists or cannot be created", out.display()))?;
-    std::io::Write::write_all(&mut file, serde_json::to_string_pretty(&snap)?.as_bytes())?;
-    eprintln!("snapshot of {} -> {}", snap.url, out.display());
-    Ok(0)
-}
-
-async fn cmd_suggest(cdp: &str, tab: Option<&str>, since: Option<PathBuf>) -> Result<u8> {
-    let before: Option<Snapshot> = match since {
-        Some(p) => {
-            let text =
-                std::fs::read_to_string(&p).with_context(|| format!("reading {}", p.display()))?;
-            Some(serde_json::from_str(&text).context("--since is not a witness snapshot")?)
-        }
-        None => None,
-    };
-    let after = read_snapshot(cdp, tab).await?;
-    print!("{}", to_toml(&suggest(before.as_ref(), &after)));
-    Ok(0)
-}
-
-/// attach read-only, wait for the page to settle, read its accessibility tree
-async fn read_snapshot(cdp: &str, tab: Option<&str>) -> Result<Snapshot> {
-    let browser = Browser::attach(cdp, false).await?;
-    let snap = async {
-        let mut page = browser.inspect(tab).await?;
-        page.settle().await?;
-        page.snapshot().await
-    }
-    .await;
-    browser.close().await;
-    snap
 }

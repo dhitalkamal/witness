@@ -88,10 +88,7 @@ async fn suggested_facts_hold_on_the_page_they_came_from() {
             name: "Name".into(),
             value: "Kamal".into(),
         },
-        Check::Element {
-            role: "heading".into(),
-            name: "Profiles".into(),
-        },
+        Check::element("heading", "Profiles"),
         Check::Text {
             text: "#2 Kamal".into(),
         },
@@ -133,4 +130,64 @@ async fn suggested_facts_hold_on_the_page_they_came_from() {
         String::from_utf8_lossy(&check.stderr)
     );
     agent.close().await;
+}
+
+#[tokio::test]
+async fn unlike_drops_facts_another_page_also_satisfies() {
+    use witness::cdp::{Browser, LaunchOptions};
+    let dir = tempfile::tempdir().unwrap();
+    let other = dir.path().join("other.json");
+    // the same app before anything was saved: shares the heading, not the record
+    let plain = Browser::launch(LaunchOptions::default()).await.unwrap();
+    plain.open(&demo(""), 300).await.unwrap();
+    let out = witness(
+        dir.path(),
+        &[
+            "snapshot",
+            "--cdp",
+            plain.endpoint(),
+            "--tab",
+            "demo.html",
+            "-o",
+            other.to_str().unwrap(),
+        ],
+    );
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    plain.close().await;
+
+    let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
+    agent
+        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .await
+        .unwrap();
+    let out = witness(
+        dir.path(),
+        &[
+            "suggest",
+            "--cdp",
+            agent.endpoint(),
+            "--tab",
+            "demo.html",
+            "--unlike",
+            other.to_str().unwrap(),
+        ],
+    );
+    agent.close().await;
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let toml = String::from_utf8(out.stdout).unwrap();
+    assert!(toml.contains("#2 Kamal"), "{toml}");
+    assert!(
+        !toml.contains("\"Profiles\""),
+        "shared heading should be gone:\n{toml}"
+    );
 }

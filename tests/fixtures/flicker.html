@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- the expected text is only true for a moment, then the page moves on -->
+<html>
+<head><title>Flicker</title></head>
+<body>
+<main>
+  <button type="button" id="start">Start</button>
+  <p id="out"></p>
+</main>
+<script>
+  document.getElementById("start").addEventListener("click", () => {
+    setTimeout(() => { document.getElementById("out").textContent = "Hello World!"; }, 1000);
+    setTimeout(() => { document.getElementById("out").textContent = "Session expired"; }, 1400);
+  });
+</script>
+</body>
+</html>
