@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- the result shows up well after the click, behind a loading message -->
+<html>
+<head><title>Slow</title></head>
+<body>
+<main>
+  <button type="button" id="start">Start</button>
+  <p id="out"></p>
+</main>
+<script>
+  document.getElementById("start").addEventListener("click", () => {
+    document.getElementById("out").textContent = "Loading...";
+    setTimeout(() => { document.getElementById("out").textContent = "Hello World!"; }, 1500);
+  });
+</script>
+</body>
+</html>

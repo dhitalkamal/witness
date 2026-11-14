@@ -1,0 +1,8 @@
+name = "t5c-iframe-document"
+start = "https://the-internet.herokuapp.com/iframe"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "type"
+target = { role = "document", name = "Rich Text Area. Press ALT-0 for help." }
+text = "hello"

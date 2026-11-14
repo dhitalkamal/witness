@@ -1,0 +1,3 @@
+practice-site stress notes (see final report). routes in this folder, run with ./run.sh <route-basename> [args]
+raw outputs: experiment/results/verify-practice/
+t7 needs: export TI_PW='SuperSecretPassword!' then ./run.sh t7-login --input-env password=TI_PW

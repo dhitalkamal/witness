@@ -1,0 +1,8 @@
+name = "t1-checkboxes"
+start = "https://the-internet.herokuapp.com/checkboxes"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "click"
+target = { role = "checkbox", name = "checkbox 1" }
+expect = [ { element = { role = "checkbox", name = "checkbox 1" } } ]

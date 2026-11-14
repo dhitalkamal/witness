@@ -1,0 +1,8 @@
+name = "t5b-iframe-body"
+start = "https://the-internet.herokuapp.com/iframe"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "" }
+text = "hello"

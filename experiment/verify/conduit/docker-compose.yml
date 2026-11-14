@@ -1,0 +1,18 @@
+# conduit: vue3 frontend (static, nginx) + golang gin backend (sqlite), same origin via nginx proxy
+# sources are cloned into ../../results/verify-conduit/src/{fe,be}
+name: witness-conduit
+services:
+  api:
+    build:
+      context: ../../results/verify-conduit/src/be
+      dockerfile: ../../../../verify/conduit/Dockerfile.be
+    environment:
+      DB_PATH: /tmp/gorm.db
+      PORT: "8080"
+  web:
+    build:
+      context: ../../results/verify-conduit/src/fe
+      dockerfile: ../../../../verify/conduit/Dockerfile.fe
+    depends_on: [api]
+    ports:
+      - "127.0.0.1:4100:80"

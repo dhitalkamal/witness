@@ -1,0 +1,38 @@
+<!doctype html>
+<!-- replay target: same-named buttons, a stateful cart name, a select, and a
+     form that really navigates to done.html -->
+<html>
+<head><title>Shop</title></head>
+<body>
+<header><button id="cart" type="button" aria-label="Cart, 0 items">Cart</button></header>
+<main>
+  <label for="sort">Sort products</label>
+  <select id="sort"><option>Name (A to Z)</option><option>Price (low to high)</option></select>
+  <ul id="items">
+    <li><span>Backpack</span> <span>$29.99</span> <button type="button" data-item="Backpack">Add to cart</button></li>
+    <li><span>Bike Light</span> <span>$9.99</span> <button type="button" data-item="Bike Light">Add to cart</button></li>
+    <li><span>Onesie</span> <span>$7.99</span> <button type="button" data-item="Onesie">Add to cart</button></li>
+  </ul>
+  <form action="done.html" method="get">
+    <label for="name">Name</label><input id="name" name="name">
+    <label for="pin">Pin</label><input id="pin" name="pin" type="password">
+    <input type="hidden" id="bought" name="items">
+    <button type="submit">Place order</button>
+  </form>
+  <p id="sorted"></p>
+</main>
+<script>
+  const cart = [];
+  for (const b of document.querySelectorAll("[data-item]")) {
+    b.addEventListener("click", () => {
+      cart.push(b.dataset.item);
+      document.getElementById("cart").setAttribute("aria-label", "Cart, " + cart.length + " items");
+      document.getElementById("bought").value = cart.join(",");
+    });
+  }
+  document.getElementById("sort").addEventListener("change", (e) => {
+    document.getElementById("sorted").textContent = "Sorted by " + e.target.value;
+  });
+</script>
+</body>
+</html>

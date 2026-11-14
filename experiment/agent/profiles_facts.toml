@@ -1,0 +1,6 @@
+# independent facts for "profile #1 is now named Ada, nothing else changed"
+[[fact]]
+element = { role = "listitem", name = "#1 Ada" }
+
+[[fact]]
+element = { role = "listitem", name = "#2 Bob" }

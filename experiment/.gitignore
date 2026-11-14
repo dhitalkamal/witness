@@ -4,3 +4,5 @@ __pycache__/
 # downloaded pages and api responses, large and re-fetchable
 results/cache/
 results/*.log
+# trial outputs hold absolute local paths and page text
+results/

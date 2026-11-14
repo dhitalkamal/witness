@@ -1,0 +1,56 @@
+# conduit: log out and log in again
+name = "conduit relogin"
+start = "http://127.0.0.1:4100/#/login"
+allow_hosts = ["127.0.0.1"]
+
+[inputs]
+user = {}
+email = {}
+password = { secret = true }
+title = {}
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Email" }
+text = "{email}"
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Password" }
+text = "{password}"
+
+[[step]]
+do = "click"
+target = { role = "button", name = "Sign in" }
+expect = [ { element = { role = "link", name = "{user}" } } ]
+
+[[step]]
+do = "click"
+target = { role = "link", name = "Settings" }
+expect = [ { url = "#/settings$" } ]
+
+[[step]]
+do = "click"
+target = { role = "button", name = "Logout" }
+expect = [ { element = { role = "link", name = "Sign in" } } ]
+
+[[step]]
+do = "click"
+target = { role = "link", name = "Sign in" }
+expect = [ { url = "#/login$" } ]
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Email" }
+text = "{email}"
+
+[[step]]
+do = "type"
+target = { role = "textbox", name = "Password" }
+text = "{password}"
+
+[[step]]
+do = "click"
+target = { role = "button", name = "Sign in" }
+expect = [ { element = { role = "link", name = "{user}" } } ]
+

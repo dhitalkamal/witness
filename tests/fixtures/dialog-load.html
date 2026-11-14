@@ -1,0 +1,17 @@
+<!doctype html>
+<!-- greets every visitor with an alert while loading, like old intranet pages -->
+<html>
+<head><title>Welcome</title></head>
+<body>
+<main>
+  <button type="button" id="go">Go</button>
+  <p id="out"></p>
+</main>
+<script>
+  alert("Your session will expire soon");
+  document.getElementById("go").addEventListener("click", () => {
+    document.getElementById("out").textContent = "Went";
+  });
+</script>
+</body>
+</html>

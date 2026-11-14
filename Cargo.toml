@@ -1,0 +1,22 @@
+[package]
+name = "witness"
+version = "0.1.0"
+edition = "2024"
+description = "proves what really happened on a web page"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/dhitalkamal/witness"
+readme = "README.md"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "sync", "io-util", "io-std", "fs"] }
+tokio-tungstenite = "0.24"
+toml = "0.8"

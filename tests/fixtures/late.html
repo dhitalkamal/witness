@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- behaves like a single-page app after a click: the url is already final,
+     the content arrives a moment later. -->
+<html>
+<head><title>Late</title></head>
+<body>
+<main id="app">Loading</main>
+<script>
+  setTimeout(() => {
+    document.getElementById("app").textContent = "Order confirmed";
+  }, 150);
+</script>
+</body>
+</html>

@@ -1,0 +1,23 @@
+<!doctype html>
+<!-- a page that tries to fool a checker running in its own javascript world:
+     every text lookup, visibility check and value read is patched to lie. -->
+<html>
+<head><title>Totally fine</title></head>
+<body>
+<p>Nothing to see here.</p>
+<script>
+  const always = () => true;
+  Element.prototype.checkVisibility = always;
+  String.prototype.includes = always;
+  Array.prototype.some = always;
+  const realWalker = document.createTreeWalker.bind(document);
+  document.createTreeWalker = (...a) => {
+    const w = realWalker(...a);
+    const fake = { nodeValue: "Order submitted", parentElement: document.body };
+    let used = false;
+    return { nextNode: () => (used ? null : ((used = true), fake)) };
+  };
+  Object.defineProperty(Node.prototype, "textContent", { get: () => "Order submitted" });
+</script>
+</body>
+</html>

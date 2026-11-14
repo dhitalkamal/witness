@@ -1,0 +1,8 @@
+name = "t3-dynamic-loading"
+start = "https://the-internet.herokuapp.com/dynamic_loading/2"
+allow_hosts = ["the-internet.herokuapp.com"]
+
+[[step]]
+do = "click"
+target = { role = "button", name = "Start" }
+expect = [ { text = "Hello World!" } ]

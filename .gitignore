@@ -1,0 +1,3 @@
+/target
+# receipts can hold page text from logged-in sessions
+.witness/

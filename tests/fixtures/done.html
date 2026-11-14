@@ -1,0 +1,13 @@
+<!doctype html>
+<!-- order confirmation reached by a real navigation from shop.html -->
+<html>
+<head><title>Done</title></head>
+<body>
+<main><h1>Thank you</h1><p id="who"></p><p id="what"></p></main>
+<script>
+  const q = new URLSearchParams(location.search);
+  document.getElementById("who").textContent = "Order placed for " + (q.get("name") || "nobody");
+  document.getElementById("what").textContent = "Items: " + (q.get("items") || "none");
+</script>
+</body>
+</html>

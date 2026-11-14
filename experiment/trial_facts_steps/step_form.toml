@@ -1,0 +1,12 @@
+# step: checkout form filled for Kamal Dhital, 44600
+[[fact]]
+url = "/checkout-step-one\\.html$"
+[[fact]]
+field = "First Name"
+value = "Kamal"
+[[fact]]
+field = "Last Name"
+value = "Dhital"
+[[fact]]
+field = "Zip/Postal Code"
+value = "44600"
