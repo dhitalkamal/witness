@@ -194,11 +194,24 @@ or its target is gone), 2 unknown (ambiguous target, unreadable page),
     witness mcp --receipts .witness/receipts
 
 Runs an MCP server on stdio with one tool, `check`:
-`{ cdp, tab?, facts_file | facts }`. Facts from `facts_file` are reported as
+`{ cdp, tab?, fresh?, facts_file | facts }`. `fresh: true` is the fresh look
+described under Commands. Facts from `facts_file` are reported as
 `independent`; inline `facts` are `self-written` (the agent's own expectation,
 not proof). Errors in a facts file are reported without its contents. The
 receipt folder is set when the server starts, never by a tool call.
 
+## Install
+
+Needs Chrome or chrome-headless-shell (found automatically, or set
+`WITNESS_CHROME`). From a release, unpack the macOS arm64 archive and put
+`witness` on your PATH; from source:
+
+    cargo install --path .
+
 ## Development
 
     cargo test     # integration tests need chrome or chrome-headless-shell
+
+## License
+
+MIT OR Apache-2.0, at your choice.
