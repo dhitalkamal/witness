@@ -18,7 +18,7 @@ const FACTS: &str = r##"
 [[fact]]
 text = "Saved"
 [[fact]]
-element = { role = "listitem", name = "#1 Kamal" }
+element = { role = "listitem", name = "#1 Jane" }
 "##;
 
 fn witness(dir: &Path, args: &[&str]) -> std::process::Output {
@@ -50,7 +50,7 @@ fn passing_check_exits_0_and_writes_a_receipt() {
             "check",
             facts.to_str().unwrap(),
             "--url",
-            &demo("?name=Kamal"),
+            &demo("?name=Jane"),
         ],
     );
     assert_eq!(
@@ -77,13 +77,13 @@ fn silent_bug_exits_1_and_names_the_failed_fact() {
             "check",
             facts.to_str().unwrap(),
             "--url",
-            &demo("?name=Kamal&bug=silent-save"),
+            &demo("?name=Jane&bug=silent-save"),
         ],
     );
     assert_eq!(out.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
-        stderr.contains("no") && stderr.contains("#1 Kamal"),
+        stderr.contains("no") && stderr.contains("#1 Jane"),
         "{stderr}"
     );
     let r = receipts(dir.path());
@@ -132,7 +132,7 @@ async fn cdp_flag_checks_an_existing_tab_and_records_attach_mode() {
     use witness::cdp::{Browser, LaunchOptions};
     let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
     agent
-        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .open(&demo("?name=Jane&bug=wrong-record"), 300)
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -185,7 +185,7 @@ fn launch_mode_is_recorded_too() {
             "check",
             facts.to_str().unwrap(),
             "--url",
-            &demo("?name=Kamal"),
+            &demo("?name=Jane"),
         ],
     );
     assert_eq!(receipts(dir.path())[0]["mode"], "launch");

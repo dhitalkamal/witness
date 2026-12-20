@@ -188,9 +188,9 @@ mod tests {
             text = "Saved"
             [[fact]]
             field = "Name"
-            value = "Kamal"
+            value = "Jane"
             [[fact]]
-            element = { role = "listitem", name = "#1 Kamal" }
+            element = { role = "listitem", name = "#1 Jane" }
         "##;
         let facts = parse_facts(src).unwrap();
         let checks: Vec<_> = facts.iter().map(|f| f.check.clone()).collect();
@@ -205,9 +205,9 @@ mod tests {
                 },
                 Check::Field {
                     name: "Name".into(),
-                    value: "Kamal".into()
+                    value: "Jane".into()
                 },
-                Check::element("listitem", "#1 Kamal"),
+                Check::element("listitem", "#1 Jane"),
             ]
         );
         assert!(facts.iter().all(|f| !f.negate));

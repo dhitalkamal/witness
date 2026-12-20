@@ -14,17 +14,17 @@ fn fixture(name: &str, query: &str) -> String {
     format!("file://{}{}", path.display(), query)
 }
 
-// what a careful checker asserts after "save Kamal into record #1"
+// what a careful checker asserts after "save Jane into record #1"
 const GOOD_FACTS: &str = r##"
 [[fact]]
 url = "demo\\.html"
 [[fact]]
 field = "Name"
-value = "Kamal"
+value = "Jane"
 [[fact]]
 text = "Saved"
 [[fact]]
-element = { role = "listitem", name = "#1 Kamal" }
+element = { role = "listitem", name = "#1 Jane" }
 [[fact]]
 element = { role = "listitem", name = "#1 Alice" }
 not = true
@@ -44,7 +44,7 @@ async fn check(url: &str, facts: &str) -> Vec<Verdict> {
 #[tokio::test]
 async fn working_app_passes_every_fact() {
     use Verdict::*;
-    let got = check(&fixture("demo.html", "?name=Kamal"), GOOD_FACTS).await;
+    let got = check(&fixture("demo.html", "?name=Jane"), GOOD_FACTS).await;
     assert_eq!(got, vec![Yes, Yes, Yes, Yes, Yes]);
 }
 
@@ -53,14 +53,14 @@ async fn each_planted_bug_is_caught_by_the_record_facts() {
     use Verdict::*;
     for bug in ["silent-save", "wrong-record", "stale-toast"] {
         let got = check(
-            &fixture("demo.html", &format!("?name=Kamal&bug={bug}")),
+            &fixture("demo.html", &format!("?name=Jane&bug={bug}")),
             GOOD_FACTS,
         )
         .await;
         // the toast and the typed field look fine: a naive check would pass
         assert_eq!(&got[..3], &[Yes, Yes, Yes], "{bug}");
         // the stored record tells the truth
-        assert_eq!(got[3], No, "{bug}: #1 Kamal should be missing");
+        assert_eq!(got[3], No, "{bug}: #1 Jane should be missing");
         // record #1 was never touched, so "Alice is gone" is false in every bug mode
         assert_eq!(got[4], No, "{bug}: #1 Alice should still be there");
     }

@@ -46,7 +46,7 @@ url = "https://shop.test/cart.html"
 
 fn inputs() -> Inputs {
     let mut i = Inputs::default();
-    i.plain.insert("user".into(), "kamal".into());
+    i.plain.insert("user".into(), "jane".into());
     i.env.insert("password".into(), "s3cret".into());
     i
 }
@@ -60,7 +60,7 @@ fn parses_steps_and_fills_placeholders() {
     assert_eq!(
         r.steps[0].action,
         Action::Type {
-            text: "kamal".into()
+            text: "jane".into()
         }
     );
     assert_eq!(
@@ -74,7 +74,7 @@ fn parses_steps_and_fills_placeholders() {
     assert_eq!(
         r.steps[2].expect[1].check,
         Check::Text {
-            text: "Hello kamal".into()
+            text: "Hello jane".into()
         }
     );
     assert_eq!(

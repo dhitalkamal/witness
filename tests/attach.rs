@@ -16,14 +16,14 @@ const FACTS: &str = r##"
 [[fact]]
 text = "Saved"
 [[fact]]
-element = { role = "listitem", name = "#1 Kamal" }
+element = { role = "listitem", name = "#1 Jane" }
 "##;
 
 /// the "agent" browser: launched and driven by someone else
 async fn agent_browser() -> Browser {
     let b = Browser::launch(LaunchOptions::default()).await.unwrap();
     // the page stays open in chrome after the handle drops
-    b.open(&demo("?name=Kamal&bug=wrong-record"), 300)
+    b.open(&demo("?name=Jane&bug=wrong-record"), 300)
         .await
         .unwrap();
     b
@@ -132,11 +132,11 @@ async fn snapshot_reads_roles_names_values_and_main_region() {
         .iter()
         .find(|i| i.role == "textbox" && i.name == "Name")
         .expect("Name field");
-    assert_eq!(name.value, "Kamal");
+    assert_eq!(name.value, "Jane");
     let row = snap
         .items
         .iter()
-        .find(|i| i.role == "StaticText" && i.name == "#2 Kamal")
+        .find(|i| i.role == "StaticText" && i.name == "#2 Jane")
         .expect("list text");
     assert!(row.in_main, "list sits inside <main>");
     assert!(!row.in_control, "list text is plain page text");
@@ -144,7 +144,7 @@ async fn snapshot_reads_roles_names_values_and_main_region() {
     let typed: Vec<_> = snap
         .items
         .iter()
-        .filter(|i| i.role == "StaticText" && i.name == "Kamal")
+        .filter(|i| i.role == "StaticText" && i.name == "Jane")
         .collect();
     assert!(typed.iter().all(|i| i.in_control), "{typed:?}");
     let save = snap
