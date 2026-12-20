@@ -26,7 +26,7 @@ fn witness(dir: &Path, args: &[&str]) -> std::process::Output {
 async fn snapshot_needs_o_and_never_overwrites() {
     use witness::cdp::{Browser, LaunchOptions};
     let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
-    agent.open(&demo("?name=Kamal"), 300).await.unwrap();
+    agent.open(&demo("?name=Jane"), 300).await.unwrap();
     let dir = tempfile::tempdir().unwrap();
     let cdp = agent.endpoint().to_string();
     let no_o = witness(
@@ -63,7 +63,7 @@ async fn suggested_facts_hold_on_the_page_they_came_from() {
     use witness::cdp::{Browser, LaunchOptions};
     let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
     agent
-        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .open(&demo("?name=Jane&bug=wrong-record"), 300)
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
@@ -80,17 +80,17 @@ async fn suggested_facts_hold_on_the_page_they_came_from() {
     );
     let toml = String::from_utf8(out.stdout).unwrap();
     let facts = witness::domain::parse_facts(&toml).expect("suggest prints a valid facts file");
-    // the facts a person would want for "record #2 now says Kamal" must be there
+    // the facts a person would want for "record #2 now says Jane" must be there
     use witness::domain::Check;
     let checks: Vec<Check> = facts.iter().map(|f| f.check.clone()).collect();
     for want in [
         Check::Field {
             name: "Name".into(),
-            value: "Kamal".into(),
+            value: "Jane".into(),
         },
         Check::element("heading", "Profiles"),
         Check::Text {
-            text: "#2 Kamal".into(),
+            text: "#2 Jane".into(),
         },
         Check::Text {
             text: "Saved".into(),
@@ -101,7 +101,7 @@ async fn suggested_facts_hold_on_the_page_they_came_from() {
     // and nothing from inside the input box or the button label
     assert!(
         !checks.contains(&Check::Text {
-            text: "Kamal".into()
+            text: "Jane".into()
         }),
         "{toml}"
     );
@@ -162,7 +162,7 @@ async fn unlike_drops_facts_another_page_also_satisfies() {
 
     let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
     agent
-        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .open(&demo("?name=Jane&bug=wrong-record"), 300)
         .await
         .unwrap();
     let out = witness(
@@ -185,7 +185,7 @@ async fn unlike_drops_facts_another_page_also_satisfies() {
         String::from_utf8_lossy(&out.stderr)
     );
     let toml = String::from_utf8(out.stdout).unwrap();
-    assert!(toml.contains("#2 Kamal"), "{toml}");
+    assert!(toml.contains("#2 Jane"), "{toml}");
     assert!(
         !toml.contains("\"Profiles\""),
         "shared heading should be gone:\n{toml}"

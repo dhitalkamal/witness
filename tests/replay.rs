@@ -21,7 +21,7 @@ fn route(steps: &str) -> String {
 
 fn inputs() -> Inputs {
     let mut i = Inputs::default();
-    i.plain.insert("name".into(), "Kamal".into());
+    i.plain.insert("name".into(), "Jane".into());
     i.env.insert("pin".into(), "4471-secret".into());
     i
 }

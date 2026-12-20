@@ -1,7 +1,0 @@
-# task: the cart holds the Sauce Labs Backpack, and nothing else
-[[fact]]
-url = "/cart\\.html$"
-[[fact]]
-text = "Sauce Labs Backpack"
-[[fact]]
-element = { role = "button", name = "Cart, 1 items" }

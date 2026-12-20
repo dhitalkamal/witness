@@ -1,5 +1,0 @@
-# task: order the Sauce Labs Backpack for Kamal Dhital, 44600
-[[fact]]
-url = "/checkout-complete\\.html$"
-[[fact]]
-text = "Thank you for your order!"

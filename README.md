@@ -13,7 +13,7 @@ Talks to Chrome over the DevTools protocol directly; no Playwright.
 
     [[fact]]
     field = "Name"                  # form field by its label
-    value = "Kamal"
+    value = "Jane"
 
     [[fact]]
     element = { role = "button", name = "Cart, 1 items" }
@@ -119,7 +119,7 @@ uppercase by CSS reads "SAVED" while its suggested fact says "Saved".
 
 ## Replay
 
-    witness run route.toml --input user=kamal --input-env password=SHOP_PW
+    witness run route.toml --input user=jane --input-env password=SHOP_PW
 
 A route is a task as steps; each step does one thing and may list facts that
 must hold right after it:

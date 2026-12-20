@@ -46,10 +46,10 @@ impl Page for FakePage {
 
 fn page() -> FakePage {
     FakePage {
-        url: "file:///demo.html?name=Kamal".into(),
-        texts: vec!["Saved".into(), "#1 Kamal".into()],
-        fields: vec![("Name".into(), "Kamal".into())],
-        elements: vec![("listitem".into(), "#1 Kamal".into())],
+        url: "file:///demo.html?name=Jane".into(),
+        texts: vec!["Saved".into(), "#1 Jane".into()],
+        fields: vec![("Name".into(), "Jane".into())],
+        elements: vec![("listitem".into(), "#1 Jane".into())],
         broken: false,
     }
 }
@@ -68,9 +68,9 @@ async fn all_kinds_pass_on_a_matching_page() {
         text = "Saved"
         [[fact]]
         field = "Name"
-        value = "Kamal"
+        value = "Jane"
         [[fact]]
-        element = { role = "listitem", name = "#1 Kamal" }
+        element = { role = "listitem", name = "#1 Jane" }
     "##;
     let facts = parse_facts(src).unwrap();
     let (results, all) = run(&mut page(), &facts).await;
@@ -93,7 +93,7 @@ async fn wrong_values_are_no() {
         field = "Name"
         value = "Bob"
         [[fact]]
-        element = { role = "listitem", name = "#2 Kamal" }
+        element = { role = "listitem", name = "#2 Jane" }
     "##;
     assert_eq!(verdicts(&mut page(), src).await, vec![Verdict::No; 4]);
 }
@@ -107,7 +107,7 @@ async fn missing_field_is_no_and_duplicate_field_is_unknown() {
     );
     p.fields.push(("Name".into(), "Bob".into()));
     assert_eq!(
-        verdicts(&mut p, "[[fact]]\nfield = \"Name\"\nvalue = \"Kamal\"\n").await,
+        verdicts(&mut p, "[[fact]]\nfield = \"Name\"\nvalue = \"Jane\"\n").await,
         vec![Verdict::Unknown]
     );
 }

@@ -71,7 +71,8 @@ fn demo(query: &str) -> String {
     format!("file://{}{query}", p.display())
 }
 
-const FACTS: &str = "[[fact]]\ntext = \"Saved\"\n[[fact]]\nelement = { role = \"listitem\", name = \"#1 Kamal\" }\n";
+const FACTS: &str =
+    "[[fact]]\ntext = \"Saved\"\n[[fact]]\nelement = { role = \"listitem\", name = \"#1 Jane\" }\n";
 
 fn write(dir: &Path, name: &str, body: &str) -> PathBuf {
     let p = dir.join(name);
@@ -83,7 +84,7 @@ fn write(dir: &Path, name: &str, body: &str) -> PathBuf {
 async fn check_tool_reports_independent_and_self_written_facts() {
     let agent = Browser::launch(LaunchOptions::default()).await.unwrap();
     agent
-        .open(&demo("?name=Kamal&bug=wrong-record"), 300)
+        .open(&demo("?name=Jane&bug=wrong-record"), 300)
         .await
         .unwrap();
     let dir = tempfile::tempdir().unwrap();

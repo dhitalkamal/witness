@@ -1,7 +1,0 @@
-name = "t1e"
-start = "https://the-internet.herokuapp.com/checkboxes"
-allow_hosts = ["the-internet.herokuapp.com"]
-
-[[step]]
-do = "click"
-target = { role = "checkbox", name = "", near = "checkbox 2" }

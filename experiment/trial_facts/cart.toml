@@ -1,5 +1,0 @@
-# task: the cart holds the Sauce Labs Backpack
-[[fact]]
-url = "/cart\\.html$"
-[[fact]]
-text = "Sauce Labs Backpack"

@@ -1,8 +1,0 @@
-name = "t6-js-alert"
-start = "https://the-internet.herokuapp.com/javascript_alerts"
-allow_hosts = ["the-internet.herokuapp.com"]
-
-[[step]]
-do = "click"
-target = { role = "button", name = "Click for JS Alert" }
-expect = [ { text = "You successfully clicked an alert" } ]
